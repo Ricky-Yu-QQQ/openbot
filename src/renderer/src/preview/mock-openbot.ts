@@ -267,6 +267,7 @@ import { createMockReferral } from "./mock-referral";
 import { mockRoutineCalendar } from "./mock-routine-calendar";
 import { createMockRoutineFeed } from "./mock-routine-feed";
 import { type MockRoutineResultsOptions, mockRoutineResults } from "./mock-routine-results";
+import { mockScopedMemories } from "./mock-scoped-memories";
 import { applySidebarLayoutAction } from "./mock-sidebar-layout";
 import { createMockSkills, type MockSkillsOptions } from "./mock-skills";
 import { createMockStorage } from "./mock-storage";
@@ -2879,6 +2880,7 @@ export function createMockOpenBot(options: MockOpenBotOptions = {}): MockOpenBot
         memories.delete(agentId);
         emitAgentEvent({ type: "memories-changed", agentId });
       },
+      ...mockScopedMemories(() => agents, emitAgentEvent),
       listTables: async () => clone(tables),
       deleteTable: async (input) => {
         tables = tables.filter((table) => table.name !== input.name);

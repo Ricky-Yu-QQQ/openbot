@@ -568,6 +568,8 @@ export const messages = {
   "mobile.server.settings.mediaApprovalAskSaveFailed":
     "No se pudieron cambiar las solicitudes de créditos. Inténtalo de nuevo.",
   "mobile.server.settings.memoryReview": "Revisión de recuerdos",
+  "mobile.server.settings.dreamReviewDescription":
+    "Tras una pausa, los agentes revisan los chats recientes en busca de datos duraderos. El número de turnos fija el intervalo de revisión de habilidades en un chat. Desactivar detiene ambas revisiones en segundo plano.",
   "mobile.server.settings.memoryReviewDescription":
     "Con qué frecuencia los agentes de este servidor guardan en segundo plano datos duraderos de sus chats.",
   "mobile.server.settings.memoryReviewOff": "Desactivada",

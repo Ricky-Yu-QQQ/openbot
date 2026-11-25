@@ -630,6 +630,7 @@ export function WorkspaceConversation(props: { account: () => CentralAuthUser })
         }
         onDeleteMessage={deleteMessageAction()}
         canDeleteMessage={canDeleteAgentMessage}
+        canManageAgent={deletesAnyAgentMessage(activeAgent()?.id)}
         messagePins={messagePinsAction()}
         sendToChannel={sendToChannel()}
         onLoadOlder={() => void loadOlderAgentMessages()}

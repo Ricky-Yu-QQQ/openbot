@@ -136,6 +136,7 @@ export const messages = {
   "error.team.agentFoldersUnsupported": "Bu bağlantı ajanların klasörlerini desteklemiyor.",
   "error.team.channelFoldersUnsupported": "Bu bağlantı kanalların klasörlerini desteklemiyor.",
   "error.team.folderUnavailable": "Bu klasör ana bilgisayarda kullanılamıyor.",
+  "error.team.scopedMemoryInvalid": "Paylaşılan belleğin alanlarını kontrol edip tekrar deneyin.",
   "error.team.memoryReviewUnsupported": "Bu bağlantı bellek incelemesini desteklemiyor.",
   "error.team.skillLearningUnsupported": "Bu bağlantı beceri öğrenmeyi desteklemiyor.",
   "error.team.browsingMemoryUnsupported": "Bu bağlantı gezinmeden öğrenmeyi desteklemiyor.",

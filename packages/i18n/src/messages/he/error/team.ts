@@ -132,6 +132,7 @@ export const messages = {
   "error.team.agentFoldersUnsupported": "תיקיות סוכנים אינן נתמכות בחיבור הזה.",
   "error.team.channelFoldersUnsupported": "תיקיות ערוצים אינן נתמכות בחיבור הזה.",
   "error.team.folderUnavailable": "התיקייה הזו אינה זמינה במחשב המארח.",
+  "error.team.scopedMemoryInvalid": "יש לבדוק את שדות הזיכרון המשותף ולנסות שוב.",
   "error.team.memoryReviewUnsupported": "סקירת הזיכרון אינה נתמכת בחיבור הזה.",
   "error.team.skillLearningUnsupported": "החיבור הזה אינו תומך בלמידת מיומנויות.",
   "error.team.browsingMemoryUnsupported": "החיבור הזה לא תומך בלמידה מגלישה.",

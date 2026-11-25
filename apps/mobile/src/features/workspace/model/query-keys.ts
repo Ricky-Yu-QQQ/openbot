@@ -5,6 +5,7 @@ export type QueryScope = readonly [apiUrl: string | null | undefined, userId: st
 type AgentRecordPart =
   | "memories"
   | "memory-selection"
+  | "scoped-memories"
   | "routines"
   | "storage"
   | "admin"

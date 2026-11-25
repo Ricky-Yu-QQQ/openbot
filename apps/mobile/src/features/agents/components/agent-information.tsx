@@ -8,6 +8,7 @@ import { View } from "react-native";
 import { agentSkillsQuery } from "@/features/agents/model/agent-skills-query";
 import { mobileAnalytics } from "@/features/analytics/mobile-analytics";
 import { useQueryScope } from "@/features/auth/context/mobile-session-context";
+import { useAgentAccessLevel } from "@/features/servers/model/use-server-roles";
 import { SettingsNote, SettingsRow, SettingsSection } from "@/features/settings/components/settings-content";
 import {
   type MobileAgent,
@@ -21,6 +22,7 @@ import { MemoryEditor, RoutineEditor } from "./agent-record-editor";
 import { AgentRoutines } from "./agent-routines";
 import { AgentSkills, CreateSkillAction } from "./agent-skills";
 import { AgentUsageReport } from "./agent-usage-report";
+import { type MemoryScope, MemoryScopePicker, ScopedAgentMemories } from "./scoped-agent-memories";
 import { UsageLoading } from "./usage-motion";
 import { UsageRangePicker } from "./usage-range-picker";
 import { useEventRoutines } from "./use-event-routines";
@@ -101,16 +103,25 @@ export function AgentInformation({
     if (section === "usage") mobileAnalytics.track("usage_viewed", { scope: "agent" });
   }, [section]);
   const { t, format } = useText();
-  const { recordId, startDate, endDate, timeZone } = useLocalSearchParams<{
+  const { recordId, startDate, endDate, timeZone, memoryScope, projectId } = useLocalSearchParams<{
     recordId?: string;
     startDate?: string;
     endDate?: string;
     timeZone?: string;
+    memoryScope?: string;
+    projectId?: string;
   }>();
   const workspace = useMobileWorkspaceActions();
   const role = useMobileWorkspaceSelector(
     (current) => current.servers.find((server) => server.id === agent.serverId)?.role,
   );
+  const supportsScopes = useMobileWorkspaceSelector((workspace) => workspace.supportsScopedMemories(agent.serverId));
+  const accessLevel = useAgentAccessLevel(agent.serverId, agent.id);
+  const showScopes = supportsScopes && accessLevel === "manage";
+  const [scope, setScope] = useState<MemoryScope>("agent");
+  const scopedRecord = section === "memory" && (memoryScope === "user" || memoryScope === "project");
+  const privateList = section === "memories" && (!showScopes || scope === "agent");
+  const readPrivate = available && (privateList || (section === "memory" && !scopedRecord));
   const queryScope = useQueryScope();
   const [range, setRange] = useState(() =>
     startDate && endDate && timeZone ? { agentId: agent.id, startDate, endDate, timeZone } : analyticsRange(agent.id),
@@ -118,13 +129,13 @@ export function AgentInformation({
   const options = { enabled: available, retry: false, staleTime: 0, gcTime: 0 };
   const memories = useQuery({
     ...options,
-    enabled: available && (section === "memories" || section === "memory"),
+    enabled: readPrivate,
     queryKey: queryKeys.agentRecord(queryScope, agent.serverId, agent.id, "memories"),
     queryFn: () => workspace.loadAgentMemories(agent.id, agent.serverId),
   });
   const memorySelection = useQuery({
     ...options,
-    enabled: available && (section === "memories" || section === "memory"),
+    enabled: readPrivate,
     queryKey: queryKeys.agentRecord(queryScope, agent.serverId, agent.id, "memory-selection"),
     queryFn: () => workspace.loadAgentMemorySelection(agent.id, agent.serverId),
   });
@@ -221,7 +232,8 @@ export function AgentInformation({
           </InformationSection>
         </View>
       ) : null}
-      {section === "memories" && memorySelection.data ? (
+      {section === "memories" && showScopes ? <MemoryScopePicker scope={scope} onChange={setScope} /> : null}
+      {privateList && memorySelection.data ? (
         <SettingsNote>
           {t("mobile.agent.info.memory.inclusion.explanation")}{" "}
           {t("mobile.agent.info.memory.inclusion.capacity", {
@@ -230,7 +242,7 @@ export function AgentInformation({
           })}
         </SettingsNote>
       ) : null}
-      {section === "memories" ? (
+      {privateList ? (
         <InformationSection kind="memories" list available={available} {...memoryLoad}>
           {memories.data?.map((memory) => (
             <SettingsRow
@@ -272,6 +284,9 @@ export function AgentInformation({
             <Typography.Paragraph>{t("mobile.agent.info.addMemory")}</Typography.Paragraph>
           </SettingsRow>
         </InformationSection>
+      ) : null}
+      {section === "memories" && showScopes && scope !== "agent" ? (
+        <ScopedAgentMemories key={scope} agent={agent} scope={scope} available={available} list />
       ) : null}
       {section === "routines" ? (
         <InformationSection kind="routines" list available={available} {...routineLoad}>
@@ -333,7 +348,19 @@ export function AgentInformation({
           )}
         </InformationSection>
       ) : null}
-      {section === "memory" ? (
+      {scopedRecord && showScopes ? (
+        <ScopedAgentMemories
+          agent={agent}
+          scope={memoryScope}
+          available={available}
+          projectId={projectId}
+          recordId={recordId}
+        />
+      ) : null}
+      {scopedRecord && !showScopes ? (
+        <SettingsNote>{t("mobile.agent.info.memory.scope.unavailable")}</SettingsNote>
+      ) : null}
+      {section === "memory" && !scopedRecord ? (
         !recordId ? (
           <MemoryEditor agent={agent} available={available} selection={memorySelection.data} />
         ) : (

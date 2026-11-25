@@ -137,6 +137,7 @@ export const messages = {
   "error.team.agentFoldersUnsupported": "Это подключение не поддерживает папки агентов.",
   "error.team.channelFoldersUnsupported": "Это подключение не поддерживает папки каналов.",
   "error.team.folderUnavailable": "Эта папка недоступна на компьютере хоста.",
+  "error.team.scopedMemoryInvalid": "Проверьте поля общей записи и повторите попытку.",
   "error.team.memoryReviewUnsupported": "Это подключение не поддерживает проверку памяти.",
   "error.team.skillLearningUnsupported": "Это подключение не поддерживает обучение навыкам.",
   "error.team.browsingMemoryUnsupported": "Это подключение не поддерживает обучение на браузинге.",

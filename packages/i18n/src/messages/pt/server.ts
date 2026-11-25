@@ -443,6 +443,8 @@ export const messages = {
   "server.settings.memoryLimitDescription": "Quantas memórias cada agente neste servidor pode manter.",
   "server.settings.memoryLimitLoadFailed": "Não foi possível carregar o limite de memórias deste servidor.",
   "server.settings.memoryReview": "Revisão de memórias",
+  "server.settings.dreamReviewDescription":
+    "Após uma pausa, os agentes revisam as conversas recentes em busca de fatos duradouros. O número de turnos define o intervalo de revisão de habilidades durante uma conversa. A opção Desativado interrompe as duas revisões em segundo plano.",
   "server.settings.memoryReviewDescription":
     "Com que frequência os agentes deste servidor guardam em segundo plano fatos duradouros das conversas.",
   "server.settings.memoryReviewOff": "Desativada",

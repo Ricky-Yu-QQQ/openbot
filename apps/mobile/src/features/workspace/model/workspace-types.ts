@@ -63,9 +63,11 @@ import type {
   ConversationSearchPage,
   ConversationSnapshot,
   CreateRoutineInput,
+  CreateScopedMemoryInput,
   CreateWorkflowInput,
   DecideWorkflowStepInput,
   DeleteBrowserProxyInput,
+  DeleteScopedMemoryInput,
   DraftAttachment,
   ExportInstanceInput,
   ForeignProviderId,
@@ -136,6 +138,8 @@ import type {
   SaveAgentInstructionsInput,
   SaveBrowserProxyInput,
   SaveWorkflowGraphInput,
+  ScopedAgentMemory,
+  ScopedMemoryState,
   ServerAuditLog,
   ServerNotificationLevel,
   SetAgentDefaultChoiceInput,
@@ -177,6 +181,7 @@ import type {
   UpdateBrowserProfileInput,
   UpdateRestartMode,
   UpdateRoutineInput,
+  UpdateScopedMemoryInput,
   VaultHostImportResult,
   VaultSaveInput,
   VaultState,
@@ -631,6 +636,11 @@ export interface MobileWorkspaceContextValue {
     serverId: string,
   ) => Promise<AgentMemorySelectionState>;
   loadAgentMemories: (agentId: string, serverId: string) => Promise<AgentMemory[]>;
+  supportsScopedMemories: (serverId: string) => boolean;
+  loadScopedMemories: (agentId: string, serverId: string) => Promise<ScopedMemoryState>;
+  createScopedMemory: (input: CreateScopedMemoryInput, serverId: string) => Promise<ScopedAgentMemory>;
+  updateScopedMemory: (input: UpdateScopedMemoryInput, serverId: string) => Promise<ScopedAgentMemory>;
+  deleteScopedMemory: (input: DeleteScopedMemoryInput, serverId: string) => Promise<void>;
   loadAgentRoutines: (agentId: string, serverId: string) => Promise<Routine[]>;
   loadOnceAgentRoutines: (agentId: string, serverId: string) => Promise<Routine[]>;
   loadRoutineCalendar: (
@@ -852,6 +862,7 @@ interface McpSignInRelay {
 }
 
 export type MobileWorkspaceCapabilityCheck =
+  | "supportsScopedMemories"
   | "browserViewSupport"
   | "canEditQueue"
   | "canReadModelSteering"

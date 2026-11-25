@@ -432,6 +432,8 @@ export const messages = {
   "server.settings.memoryLimitDescription": "このサーバーの各エージェントが保持できるメモリーの数です。",
   "server.settings.memoryLimitLoadFailed": "このサーバーのメモリー上限を読み込めませんでした。",
   "server.settings.memoryReview": "メモリーの見直し",
+  "server.settings.dreamReviewDescription":
+    "会話が一段落すると、エージェントが最近のチャットを見直し、長く役立つ情報を整理します。ターン数は、チャット中にスキルを見直す間隔です。オフにすると、両方のバックグラウンド処理が停止します。",
   "server.settings.memoryReviewDescription":
     "このサーバーのエージェントが、チャットから長く使う事実をバックグラウンドで保存する頻度です。",
   "server.settings.memoryReviewOff": "オフ",

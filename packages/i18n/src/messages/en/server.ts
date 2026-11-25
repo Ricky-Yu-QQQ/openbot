@@ -492,6 +492,8 @@ export const messages = defineMessages("server", {
   "server.settings.memoryLimitDescription": "How many memories each agent on this server can keep.",
   "server.settings.memoryLimitLoadFailed": "Could not load the memory limit of this server.",
   "server.settings.memoryReview": "Memory review",
+  "server.settings.dreamReviewDescription":
+    "Agents review recent chats for lasting facts after a pause. The turn count sets the skill review interval during a chat. Off disables both background reviews.",
   "server.settings.memoryReviewDescription":
     "How often agents on this server save lasting facts from their chats in the background.",
   "server.settings.memoryReviewOff": "Off",

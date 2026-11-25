@@ -540,6 +540,8 @@ export const messages = {
   "mobile.server.settings.mediaApprovalAsk": "크레딧이 필요할 때 묻기",
   "mobile.server.settings.mediaApprovalAskSaveFailed": "크레딧 요청 설정을 변경하지 못했어요. 다시 시도해 주세요.",
   "mobile.server.settings.memoryReview": "메모리 검토",
+  "mobile.server.settings.dreamReviewDescription":
+    "대화가 잠시 멈추면 에이전트가 최근 채팅에서 오래 활용할 정보를 검토합니다. 턴 수는 채팅 중 스킬을 검토하는 간격을 정합니다. 끄면 두 백그라운드 검토가 모두 중지됩니다.",
   "mobile.server.settings.memoryReviewDescription":
     "이 서버의 에이전트가 채팅에서 오래 쓸 사실을 백그라운드에서 저장하는 빈도예요.",
   "mobile.server.settings.memoryReviewOff": "끄기",

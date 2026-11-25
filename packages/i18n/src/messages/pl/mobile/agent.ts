@@ -687,6 +687,18 @@ export const messages = {
   "mobile.agent.home.sort.unreadFirst": "Nieprzeczytane najpierw w folderach",
   "mobile.agent.route.appearance": "Wygląd",
   "mobile.agent.route.cropPhoto": "Przesuń i skaluj",
+  "mobile.agent.info.memory.scope.private": "Prywatna",
+  "mobile.agent.info.memory.scope.user": "Wspólna",
+  "mobile.agent.info.memory.scope.project": "Projekt",
+  "mobile.agent.info.memory.scope.userHelp": "Wszyscy agenci na tym serwerze mogą korzystać z tych wpisów.",
+  "mobile.agent.info.memory.scope.projectHelp": "Agenci z tym połączonym folderem mogą korzystać z tych wpisów.",
+  "mobile.agent.info.memory.scope.folder": "Folder projektu",
+  "mobile.agent.info.memory.scope.noProjects":
+    "Połącz folder w ustawieniach tego agenta, aby zapisywać wpisy projektu.",
+  "mobile.agent.info.memory.scope.readOnly": "Zapisano przez innego agenta",
+  "mobile.agent.info.memory.scope.removeHelp":
+    "Spowoduje to usunięcie wpisu dla każdego agenta, który może z niego korzystać.",
+  "mobile.agent.info.memory.scope.unavailable": "Wspólna pamięć jest niedostępna dla tego agenta.",
   "mobile.agent.info.memory.inclusion.label": "Użycie pamięci",
   "mobile.agent.info.memory.inclusion.essential": "Zawsze dołączane",
   "mobile.agent.info.memory.inclusion.searchable": "Wyszukiwane w razie potrzeby",

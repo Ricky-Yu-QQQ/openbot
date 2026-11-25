@@ -429,6 +429,8 @@ export const messages = {
   "server.settings.memoryLimitDescription": "该服务器上每个助手最多可保留多少条记忆。",
   "server.settings.memoryLimitLoadFailed": "无法加载该服务器的记忆上限。",
   "server.settings.memoryReview": "记忆整理",
+  "server.settings.dreamReviewDescription":
+    "智能体会在对话暂停后回顾最近的聊天，整理长期有效的信息。轮次设置决定聊天期间检查可复用技能的间隔。关闭后会停用这两项后台回顾。",
   "server.settings.memoryReviewDescription": "该服务器上的助手在后台从聊天中保存长期事实的频率。",
   "server.settings.memoryReviewOff": "关闭",
   "server.settings.memoryReviewTurns": { other: "每 {count} 轮" },

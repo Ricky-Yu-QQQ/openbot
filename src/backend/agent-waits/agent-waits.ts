@@ -252,7 +252,7 @@ export function wokenWaitsPromptText(waits: readonly AgentWait[]): string | null
   if (waits.length === 0) return null;
   return [
     "--- open waits that this run wakes ---",
-    `You opened these waits with openbot.${AWAIT_EVENT_TOOL}. Continue each request with what this run brings. When a request is done, or can no longer be done, tell the user and call openbot.${CLOSE_WAIT_TOOL} with its wait id. To wait for the next run again, leave the wait open.`,
+    `You opened these waits with openbot.${AWAIT_EVENT_TOOL}. Continue each original request using what this run brings, without repeating finished work. Give a result the user is waiting for even when the routine would normally stay quiet. Report the verified outcome or a blocker that needs the user. When the request is done or cannot continue, call openbot.${CLOSE_WAIT_TOOL} with its wait id. When the work is still waiting and there is no useful update, leave the wait open and send no progress message. In a quiet run, call openbot.routine_no_update instead of a written answer.`,
     ...waits.flatMap((wait) => [
       "",
       `Wait ID: ${wait.id}`,

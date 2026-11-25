@@ -565,6 +565,8 @@ export const messages = {
   "mobile.server.settings.mediaApprovalAsk": "Kredi gerektiğinde sor",
   "mobile.server.settings.mediaApprovalAskSaveFailed": "Kredi istekleri değiştirilemedi. Tekrar deneyin.",
   "mobile.server.settings.memoryReview": "Bellek incelemesi",
+  "mobile.server.settings.dreamReviewDescription":
+    "Ara verildiğinde aracılar kalıcı bilgiler için son sohbetleri inceler. Tur sayısı, sohbet sırasında beceri inceleme aralığını belirler. Kapalı seçeneği iki arka plan incelemesini de durdurur.",
   "mobile.server.settings.memoryReviewDescription":
     "Bu sunucudaki ajanların sohbetlerindeki kalıcı bilgileri arka planda ne sıklıkla kaydettiği.",
   "mobile.server.settings.memoryReviewOff": "Kapalı",

@@ -617,6 +617,8 @@ export const messages = {
   "mobile.server.settings.mediaApprovalAsk": "Pytaj, gdy potrzebne są kredyty",
   "mobile.server.settings.mediaApprovalAskSaveFailed": "Nie udało się zmienić próśb o kredyty. Spróbuj ponownie.",
   "mobile.server.settings.memoryReview": "Przegląd wspomnień",
+  "mobile.server.settings.dreamReviewDescription":
+    "Po przerwie agenci przeglądają ostatnie rozmowy w poszukiwaniu trwałych informacji. Liczba tur określa odstęp między przeglądami umiejętności podczas rozmowy. Wyłączenie zatrzymuje oba przeglądy w tle.",
   "mobile.server.settings.memoryReviewDescription":
     "Jak często agenci na tym serwerze zapisują w tle trwałe fakty ze swoich czatów.",
   "mobile.server.settings.memoryReviewOff": "Wyłączony",

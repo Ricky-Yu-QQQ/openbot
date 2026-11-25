@@ -3,6 +3,9 @@ import type {
   AgentMemorySelectionState,
   MemoryEntry,
   OpenBotDesktopApi,
+  ScopedAgentMemory,
+  ScopedMemoryState,
+  ScopedMemoryTarget,
   SetAgentMemoryInclusionInput,
 } from "@openbot/contracts/ipc";
 
@@ -32,8 +35,34 @@ export type AgentMemoriesApi = Pick<
   | "updateMemory"
   | "deleteMemory"
   | "clearMemories"
+  | "listScopedMemories"
+  | "createScopedMemory"
+  | "updateScopedMemory"
+  | "deleteScopedMemory"
   | "onEvent"
 >;
+
+export interface ScopedMemoriesPort {
+  read: () => Promise<ScopedMemoryState>;
+  create: (target: ScopedMemoryTarget, text: string) => Promise<ScopedAgentMemory>;
+  update: (memory: ScopedAgentMemory, text: string) => Promise<ScopedAgentMemory>;
+  remove: (memory: ScopedAgentMemory) => Promise<void>;
+}
+
+export function scopedMemoriesPort(
+  agentId: string,
+  serverId: string | undefined,
+  api: AgentMemoriesApi = window.openbot.agent,
+): ScopedMemoriesPort {
+  return {
+    read: () => api.listScopedMemories(agentId, serverId),
+    create: (target, text) => api.createScopedMemory({ agentId, text, ...target }, serverId),
+    update: (memory, text) =>
+      api.updateScopedMemory({ agentId, memoryId: memory.id, expectedRevision: memory.revision, text }, serverId),
+    remove: (memory) =>
+      api.deleteScopedMemory({ agentId, memoryId: memory.id, expectedRevision: memory.revision }, serverId),
+  };
+}
 
 export function agentMemoriesPort(
   agentId: string,

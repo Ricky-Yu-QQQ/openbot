@@ -339,6 +339,10 @@ jobs:
       - name: Run the Team API routes E2E test
         run: bun run test:team-api-routes
 
+      - name: Check agent access and scoped memories through the Team API
+        if: ${{ !cancelled() }}
+        run: bun scripts/agent-access-e2e.ts
+
       - name: Run the CRM Team API E2E test
         if: ${{ !cancelled() }}
         run: bun run test:crm-team-api
@@ -358,6 +362,7 @@ jobs:
           name: team-api-routes-e2e
           path: |
             .openbot-build/team-api-routes-e2e/
+            .openbot-build/agent-access-e2e/
             .openbot-build/crm-team-api-e2e/
             .openbot-build/release-version-comparator-e2e.json
           if-no-files-found: ignore

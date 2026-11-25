@@ -93,6 +93,7 @@ async function main(): Promise<void> {
     library,
   );
   const tools = localSkillTools(service);
+  let automatic = false;
   const run = (agentId: string, tool: string, args: unknown) =>
     Effect.runPromiseExit(
       runLocalSkillTool(
@@ -102,6 +103,7 @@ async function main(): Promise<void> {
         args,
         (target) => target ?? agentId,
         (event) => report.events.push(event),
+        () => automatic,
       ),
     );
   let skillId = "";
@@ -187,6 +189,35 @@ async function main(): Promise<void> {
       assert.ok(Exit.isSuccess(created));
       const saved = await Effect.runPromise(library.get(report.events.at(-1)?.skillId ?? ""));
       assert.equal(saved.name, name);
+    });
+
+    await scenario("automatic learning saves a demonstrated recipe and honors a later preference change", async () => {
+      const draft =
+        "---\nname: check-csv-total\ndescription: Use to verify a report total against its source CSV.\n---\nRead the totals column and compare its sum with the final report.\n";
+      await writeSkill(otherWorkspace, "drafts/learned", draft);
+      const created = { sourcePath: "drafts/learned", learnedFrom: "demonstration" };
+      const before = report.events.length;
+      assert.ok(Exit.isFailure(await run("other", "create_skill", created)));
+      assert.equal(report.events.length, before);
+      assert.ok(!(await Effect.runPromise(library.list())).some(({ name }) => name === "check-csv-total"));
+
+      automatic = true;
+      assert.ok(Exit.isSuccess(await run("other", "create_skill", created)));
+      const event = report.events.at(-1);
+      assert.ok(event);
+      assert.equal(event.action, "created");
+      assert.equal(event.skillName, "check-csv-total");
+      const updated = `${draft}Check the currency column before comparing values.\n`;
+      await writeSkill(otherWorkspace, "drafts/learned-v2", updated);
+      const revise = { skillId: event.skillId, expectedRevision: 1, sourcePath: "drafts/learned-v2" };
+      automatic = false;
+      assert.ok(Exit.isFailure(await run("other", "revise_skill", { ...revise, learnedFrom: "correction" })));
+      assert.equal((await Effect.runPromise(library.get(event.skillId))).version, 1);
+      assert.ok(Exit.isSuccess(await run("other", "revise_skill", revise)));
+      const result = await Effect.runPromise(library.get(event.skillId));
+      assert.equal(result.version, 2);
+      assert.match(result.instructions, /Check the currency column/u);
+      assert.equal(await readFile(join(otherWorkspace, ".agents/skills/check-csv-total/SKILL.md"), "utf8"), updated);
     });
   } finally {
     await rm(base, { recursive: true, force: true }).catch((error: unknown) => {

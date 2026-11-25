@@ -1,6 +1,13 @@
 import { TEAM_API_ROUTES } from "@openbot/contracts/team-api-routes";
 import { AGENT_MEMORIES_CAPABILITY } from "@openbot/contracts/team-protocol/agent-memories-v1";
 import {
+  createScopedMemory,
+  deleteScopedMemory,
+  readScopedMemories,
+  updateScopedMemory,
+} from "@openbot/team-client/scoped-agent-memories";
+import {
+  type AgentMemoriesRequest,
   readAgentMemories,
   readAgentMemorySelection,
   setAgentMemoryInclusion,
@@ -10,6 +17,7 @@ import { runCauseEffect } from "../../backend/effect-boundary";
 import { decodeAgentMemory } from "../remote-agent-decoding";
 import { decodeVoid } from "../remote-host-decoding";
 import type { RemoteServerManager } from "../remote-server-manager";
+import type { RemoteWorkflowError } from "../remote-service-effects";
 import {
   parseAgentId,
   parseCreateAgentMemory,
@@ -19,6 +27,7 @@ import {
 } from "./agent-inputs";
 import type { IpcGroupHandlers } from "./define-ipc-group";
 import { scopedHandler } from "./scoped-handler";
+import { parseCreateScopedMemory, parseDeleteScopedMemory, parseUpdateScopedMemory } from "./scoped-memory-inputs";
 
 interface MemoryIpcDependencies {
   service: AgentService;
@@ -104,6 +113,26 @@ export function memoryIpcHandlers({
             remoteServers.request(serverId, TEAM_API_ROUTES.agent.memories(agentId), decodeVoid, { method: "DELETE" }),
           ),
       }),
+      listScopedMemories: scopedHandler(parseAgentId, {
+        local: (agentId) => service.listScopedMemories(agentId),
+        remote: (agentId, serverId) => runCauseEffect(readScopedMemories(requestFor(serverId), agentId)),
+      }),
+      createScopedMemory: scopedHandler(parseCreateScopedMemory, {
+        local: (input) => service.createScopedMemory(input),
+        remote: (input, serverId) => runCauseEffect(createScopedMemory(requestFor(serverId), input)),
+      }),
+      updateScopedMemory: scopedHandler(parseUpdateScopedMemory, {
+        local: (input) => service.updateScopedMemory(input),
+        remote: (input, serverId) => runCauseEffect(updateScopedMemory(requestFor(serverId), input)),
+      }),
+      deleteScopedMemory: scopedHandler(parseDeleteScopedMemory, {
+        local: (input) => service.deleteScopedMemory(input),
+        remote: (input, serverId) => runCauseEffect(deleteScopedMemory(requestFor(serverId), input)),
+      }),
     },
   };
+
+  function requestFor(serverId: string): AgentMemoriesRequest<RemoteWorkflowError> {
+    return (method, path, decode, body) => remoteServers.request(serverId, path, decode, { method, body });
+  }
 }

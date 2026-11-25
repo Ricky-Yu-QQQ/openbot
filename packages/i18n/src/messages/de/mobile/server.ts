@@ -581,6 +581,8 @@ export const messages = {
   "mobile.server.settings.mediaApprovalAskSaveFailed":
     "Die Credit-Anfragen konnten nicht geändert werden. Versuche es erneut.",
   "mobile.server.settings.memoryReview": "Erinnerungsprüfung",
+  "mobile.server.settings.dreamReviewDescription":
+    "Nach einer Pause prüfen Agenten die letzten Chats auf bleibende Fakten. Die Zahl der Runden legt den Abstand der Skill-Prüfung im Chat fest. Aus schaltet beide Hintergrundprüfungen ab.",
   "mobile.server.settings.memoryReviewDescription":
     "Wie oft Agenten auf diesem Server im Hintergrund dauerhafte Fakten aus ihren Chats speichern.",
   "mobile.server.settings.memoryReviewOff": "Aus",

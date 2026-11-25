@@ -8,6 +8,7 @@ import {
   SettingsPanelContent,
   SettingsPanelHeader,
 } from "@openbot/ui/components/SettingsPanel";
+import type { JSX } from "@solidjs/web";
 import { createMemo, createSignal, For, Show, untrack } from "solid-js";
 import { useText } from "../../text";
 import { AgentMemoriesEmpty } from "./AgentMemoriesEmpty";
@@ -24,24 +25,29 @@ const GROUPS = [
   { inclusion: "searchable", title: "memory.group.relevant" },
 ] as const satisfies readonly { inclusion: Inclusion; title: AppTextKey }[];
 
-export interface AgentMemoriesViewProps {
+export interface AgentMemoriesViewProps<Memory extends MemoryEntry = MemoryEntry> {
   ownerNoun: "agent" | "channel";
   ownerLabel: string;
-  memories: readonly MemoryEntry[];
+  memories: readonly Memory[];
   inclusion?: ReadonlyMap<string, Inclusion> | undefined;
   userControlled?: ReadonlySet<string> | undefined;
   loading: boolean;
   error: string | null;
   reachedLimit: number | null;
   savingId: string | null;
+  listHeader?: JSX.Element;
+  emptyLabel?: string | undefined;
+  createDisabled?: boolean | undefined;
+  detailLabel?: string | undefined;
+  isReadOnly?: (memory: Memory) => boolean;
   onBack: () => void;
   onClose: () => void;
   onCreate: (text: string) => Promise<boolean>;
-  onUpdate: (memory: MemoryEntry, text: string) => Promise<boolean>;
-  onDelete: (memory: MemoryEntry) => void;
-  onSetEveryChat: (memory: MemoryEntry, everyChat: boolean) => void;
-  onLetAgentDecide: (memory: MemoryEntry) => void;
-  onClearAll: () => void;
+  onUpdate: (memory: Memory, text: string) => Promise<boolean>;
+  onDelete: (memory: Memory) => void;
+  onSetEveryChat?: (memory: Memory, everyChat: boolean) => void;
+  onLetAgentDecide?: (memory: Memory) => void;
+  onClearAll?: () => void;
 }
 
 function splitMemory(text: string): { title: string; body: string } {
@@ -54,10 +60,10 @@ function splitMemory(text: string): { title: string; body: string } {
   return { title: text, body: "" };
 }
 
-export function AgentMemoriesView(props: AgentMemoriesViewProps) {
+export function AgentMemoriesView<Memory extends MemoryEntry>(props: AgentMemoriesViewProps<Memory>) {
   const { t, format } = useText();
   const [openId, setOpenId] = createSignal<string | null>(null);
-  const [editing, setEditing] = createSignal(false);
+  const [editing, setEditing] = createSignal<Memory | null>(null);
   const [adding, setAdding] = createSignal(false);
   const current = createMemo(() => props.memories.find((memory) => memory.id === openId()));
   const rows = new Map<string, HTMLButtonElement>();
@@ -91,9 +97,11 @@ export function AgentMemoriesView(props: AgentMemoriesViewProps) {
   };
   const backLabel = () => (current() ? t("memory.backToList") : t("memory.backToSettings"));
 
-  function openMemory(memory: MemoryEntry): void {
+  const canCreate = () => props.reachedLimit === null && !props.createDisabled;
+
+  function openMemory(memory: Memory): void {
     setAdding(false);
-    setEditing(false);
+    setEditing(null);
     setOpenId(memory.id);
   }
 
@@ -105,7 +113,7 @@ export function AgentMemoriesView(props: AgentMemoriesViewProps) {
       return;
     }
     setOpenId(null);
-    setEditing(false);
+    setEditing(null);
     queueMicrotask(() => rows.get(id)?.focus());
   }
 
@@ -120,9 +128,9 @@ export function AgentMemoriesView(props: AgentMemoriesViewProps) {
     queueMicrotask(() => newRow?.focus());
   }
 
-  function deleteMemory(memory: MemoryEntry): void {
+  function deleteMemory(memory: Memory): void {
     setOpenId(null);
-    setEditing(false);
+    setEditing(null);
     props.onDelete(memory);
     queueMicrotask(() => newRow?.focus());
   }
@@ -152,25 +160,29 @@ export function AgentMemoriesView(props: AgentMemoriesViewProps) {
               </p>
             )}
           </Show>
+          <Show when={!current() && !adding()}>{props.listHeader}</Show>
           <Show
             when={current()}
             fallback={
               <Show when={!props.loading} fallback={<p class="agent-memory-state">{t("memory.loading")}</p>}>
                 <Show
-                  when={props.memories.length > 0 || adding()}
+                  when={props.memories.length > 0 || adding() || props.emptyLabel !== undefined}
                   fallback={
                     <Show when={!props.error}>
                       <div class="agent-memories-view-empty">
                         <AgentMemoriesEmpty
                           ownerNoun={props.ownerNoun}
                           ownerLabel={props.ownerLabel}
-                          addDisabled={props.reachedLimit !== null}
+                          addDisabled={!canCreate()}
                           onAdd={startAdding}
                         />
                       </div>
                     </Show>
                   }
                 >
+                  <Show when={!props.memories.length && !adding() && !props.error && props.emptyLabel}>
+                    {(label) => <p class="agent-memory-state">{label()}</p>}
+                  </Show>
                   <Show when={props.memories.length > 0}>
                     <div class="agent-memories-search">
                       <Search class="agent-memories-search-icon" aria-hidden="true" />
@@ -194,7 +206,7 @@ export function AgentMemoriesView(props: AgentMemoriesViewProps) {
                   <Show
                     when={adding()}
                     fallback={
-                      <Show when={props.reachedLimit === null}>
+                      <Show when={canCreate()}>
                         <SettingsLinkGroup inset>
                           <SettingsLinkRow
                             ref={(element) => {
@@ -243,7 +255,7 @@ export function AgentMemoriesView(props: AgentMemoriesViewProps) {
                       {t("memory.noMatches")}
                     </p>
                   </Show>
-                  <Show when={props.memories.length > 0 && !searching()}>
+                  <Show when={props.onClearAll && props.memories.length > 0 && !searching()}>
                     <div class="agent-memories-clear">
                       <Button
                         size="sm"
@@ -267,7 +279,10 @@ export function AgentMemoriesView(props: AgentMemoriesViewProps) {
                     <div class="agent-memories-reading">
                       <p class="agent-memories-text">{memory().text}</p>
                       <p class="agent-memories-meta">
-                        {memory().origin === "automatic" ? t("memory.learned") : t("memory.manual")}
+                        {props.isReadOnly?.(memory())
+                          ? t("memory.scope.readOnly")
+                          : (props.detailLabel ??
+                            (memory().origin === "automatic" ? t("memory.learned") : t("memory.manual")))}
                         <Show when={memory().site}>{(site) => ` · ${site()}`}</Show>
                         {" · "}
                         {memoryDate(memory().updatedAt)}
@@ -275,16 +290,18 @@ export function AgentMemoriesView(props: AgentMemoriesViewProps) {
                     </div>
                   }
                 >
-                  <MemoryEditor
-                    initial={memory().text}
-                    label={t("memory.edit")}
-                    saveLabel={t("common.save")}
-                    saving={props.savingId === memory().id}
-                    onSave={async (text) => {
-                      if (text === memory().text || (await props.onUpdate(memory(), text))) setEditing(false);
-                    }}
-                    onCancel={() => setEditing(false)}
-                  />
+                  {(draft) => (
+                    <MemoryEditor
+                      initial={draft().text}
+                      label={t("memory.edit")}
+                      saveLabel={t("common.save")}
+                      saving={props.savingId === draft().id}
+                      onSave={async (text) => {
+                        if (text === draft().text || (await props.onUpdate(draft(), text))) setEditing(null);
+                      }}
+                      onCancel={() => setEditing(null)}
+                    />
+                  )}
                 </Show>
                 <Show when={props.inclusion?.get(memory().id)}>
                   {(inclusion) => (
@@ -296,15 +313,15 @@ export function AgentMemoriesView(props: AgentMemoriesViewProps) {
                           aria-label={t("memory.everyChat")}
                           checked={inclusion() === "essential"}
                           disabled={props.savingId !== null}
-                          onChange={(checked) => props.onSetEveryChat(memory(), checked)}
+                          onChange={(checked) => props.onSetEveryChat?.(memory(), checked)}
                         />
                       </div>
                     </SettingsLinkGroup>
                   )}
                 </Show>
-                <Show when={!editing()}>
+                <Show when={!editing() && !props.isReadOnly?.(memory())}>
                   <div class="agent-memories-actions">
-                    <Button size="sm" variant="secondary" onClick={() => setEditing(true)}>
+                    <Button size="sm" variant="secondary" onClick={() => setEditing(() => memory())}>
                       {t("memory.editAction")}
                     </Button>
                     <Show when={props.userControlled?.has(memory().id)}>
@@ -312,7 +329,7 @@ export function AgentMemoriesView(props: AgentMemoriesViewProps) {
                         size="sm"
                         variant="ghost"
                         disabled={props.savingId !== null}
-                        onClick={() => props.onLetAgentDecide(memory())}
+                        onClick={() => props.onLetAgentDecide?.(memory())}
                       >
                         {t("memory.inclusion.automatic")}
                       </Button>

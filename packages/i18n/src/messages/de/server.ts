@@ -448,6 +448,8 @@ export const messages = {
   "server.settings.memoryLimitDescription": "Wie viele Erinnerungen jeder Agent auf diesem Server behalten kann.",
   "server.settings.memoryLimitLoadFailed": "Das Erinnerungslimit dieses Servers konnte nicht geladen werden.",
   "server.settings.memoryReview": "Erinnerungsprüfung",
+  "server.settings.dreamReviewDescription":
+    "Nach einer Pause prüfen Agenten die letzten Chats auf bleibende Fakten. Die Zahl der Runden legt den Abstand der Skill-Prüfung im Chat fest. Aus schaltet beide Hintergrundprüfungen ab.",
   "server.settings.memoryReviewDescription":
     "Wie oft Agenten auf diesem Server im Hintergrund dauerhafte Fakten aus ihren Chats speichern.",
   "server.settings.memoryReviewOff": "Aus",

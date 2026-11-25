@@ -145,6 +145,8 @@ export function MemoryEditor({
     save(text: string, id?: string): Promise<void>;
     delete(id: string): Promise<void>;
     queryKey: QueryKey;
+    closeAfterSave?: boolean;
+    deleteBody?: string;
   };
 }) {
   const { t, format } = useText();
@@ -186,7 +188,7 @@ export function MemoryEditor({
                 : workspace.saveAgentMemory(agent.id, text.trim(), agent.serverId, memory?.id),
             () => {
               setSavedText(text.trim());
-              if (memory) setEditedText(undefined);
+              if (memory && !port?.closeAfterSave) setEditedText(undefined);
               else setFinished(true);
             },
           )
@@ -272,21 +274,25 @@ export function MemoryEditor({
             disclosure={false}
             disabled={disabled}
             onPress={() =>
-              Alert.alert(t("mobile.agent.record.deleteMemoryTitle"), t("mobile.agent.record.deleteMemoryBody"), [
-                { text: t("common.cancel"), style: "cancel" },
-                {
-                  text: t("common.delete"),
-                  style: "destructive",
-                  onPress: () =>
-                    void action.run(
-                      () =>
-                        port
-                          ? port.delete(memory.id)
-                          : workspace.deleteAgentMemory(agent.id, memory.id, agent.serverId),
-                      () => setFinished(true),
-                    ),
-                },
-              ])
+              Alert.alert(
+                t("mobile.agent.record.deleteMemoryTitle"),
+                port?.deleteBody ?? t("mobile.agent.record.deleteMemoryBody"),
+                [
+                  { text: t("common.cancel"), style: "cancel" },
+                  {
+                    text: t("common.delete"),
+                    style: "destructive",
+                    onPress: () =>
+                      void action.run(
+                        () =>
+                          port
+                            ? port.delete(memory.id)
+                            : workspace.deleteAgentMemory(agent.id, memory.id, agent.serverId),
+                        () => setFinished(true),
+                      ),
+                  },
+                ],
+              )
             }
           >
             <Typography.Paragraph className="text-danger-text">

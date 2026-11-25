@@ -155,6 +155,7 @@ export const messages = {
   "error.team.agentFoldersUnsupported": "Cette connexion ne prend pas en charge les dossiers des agents.",
   "error.team.channelFoldersUnsupported": "Cette connexion ne prend pas en charge les dossiers des canaux.",
   "error.team.folderUnavailable": "Ce dossier n’est pas disponible sur l’ordinateur hôte.",
+  "error.team.scopedMemoryInvalid": "Vérifiez les champs de la mémoire partagée, puis réessayez.",
   "error.team.memoryReviewUnsupported": "Cette connexion ne prend pas en charge la revue des souvenirs.",
   "error.team.skillLearningUnsupported":
     "L’apprentissage des compétences n’est pas pris en charge par cette connexion.",

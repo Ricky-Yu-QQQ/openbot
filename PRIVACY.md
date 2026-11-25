@@ -987,19 +987,22 @@ server ID, the size of the archive and the ID of the machine.
 
 ## Data stored on the OpenBot computer
 
-Saved agent memories, their inclusion settings, and their full-text search index stay in the local
-SQLite database. Essential memories enter the agent's provider instructions within a fixed size
-limit. Other saved memories reach the provider only when the agent retrieves them with a memory
-tool. Search runs locally and does not use an external search or embedding service. Memory content
-is not included in analytics; provider output uses the application's secret redaction. After every
-20 turns of an agent's chat or side thread, after 15 minutes with no new turn, when the user clears
-the chat, and when the user closes a side thread, OpenBot sends the agent's profile, its essential
-memories, the saved memories that relate most to the conversation, and the new part of the
-conversation, with secrets redacted, to the agent's own provider, on the agent's model or on the
-provider's lower-priced default model, which proposes memory changes. Nothing else receives them.
-Server settings > General > Memory review sets the number of turns (10, 20 or 40) for the agents of
-the server, or turns these reviews off; off, no review sends anything. An owner or admin of a joined
-server can change it.
+Private agent memories, their inclusion settings, shared user and project memories, and the
+memory search index stay in SQLite on the computer that runs OpenBot. Shared user entries can be
+read by agents on that server. A project entry is visible to agents linked to that folder. Entry
+creation shows the selected scope. Private essential memories and applicable shared facts enter
+provider instructions within a fixed budget. An agent can search locally for other applicable
+entries. Memory content is excluded from analytics.
+
+When Memory review is on, OpenBot keeps redacted excerpts from up to 12 recent completed user
+exchanges per agent while a review is pending. After a short pause, it sends these excerpts and a
+bounded private memory snapshot to the agent's provider. A separate provider session verifies any
+proposed changes before OpenBot writes them. Pending evidence is removed after the batch finishes
+or when its source conversation is deleted. A daily date review can send the private memory snapshot
+without a recent exchange. A removed private fact leaves a hash in SQLite that prevents automatic
+review from restoring the same fact. The Skill review uses its own redacted excerpt on the same
+provider. Off stops background reviews. An owner or admin of a joined server can change this
+setting.
 
 Server settings > General > Learn from my browsing is off by default. When it is on, and you or a
 team member control a page of an agent's browser, OpenBot records the address of each page (the host
@@ -1007,8 +1010,8 @@ and the path, without the query or the hash, and with each path part that looks 
 replaced), its title, and the kind and the label of each control
 you click. It does not record what you type, field values, password fields, card or one-time code
 fields, secret tabs, or private sign-ins. The steps stay on this computer in
-`openbot-browsing-steps-v1.json`. The next memory review of that agent sends them, with secrets
-redacted, to the agent's own provider, as part of the review above, and then deletes them. Steps that
+`openbot-browsing-steps-v1.json`. The next memory review of that agent can send them, with secrets
+redacted, to the agent's own provider, and then deletes the reviewed steps. Steps that
 no review reads are deleted after 30 days. Turning the setting off deletes all recorded steps.
 
 - `~/OpenBot/Agents` contains one workspace per agent. A profile written by a release before the

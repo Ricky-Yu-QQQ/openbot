@@ -444,6 +444,8 @@ export const messages = {
   "server.settings.memoryLimitDescription": "Cuántos recuerdos puede guardar cada agente en este servidor.",
   "server.settings.memoryLimitLoadFailed": "No se pudo cargar el límite de recuerdos de este servidor.",
   "server.settings.memoryReview": "Revisión de recuerdos",
+  "server.settings.dreamReviewDescription":
+    "Tras una pausa, los agentes revisan los chats recientes en busca de datos duraderos. El número de turnos fija el intervalo de revisión de habilidades en un chat. Desactivar detiene ambas revisiones en segundo plano.",
   "server.settings.memoryReviewDescription":
     "Con qué frecuencia los agentes de este servidor guardan en segundo plano datos duraderos de sus chats.",
   "server.settings.memoryReviewOff": "Desactivada",

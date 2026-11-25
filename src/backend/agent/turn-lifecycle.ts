@@ -83,6 +83,7 @@ import { markIncompleteMediaGeneration } from "./image-generation";
 import { type InstructionsChanges, instructionsChangeMessage } from "./instructions-changes";
 import type { MailboxSync } from "./mailbox-sync";
 import { memoryChangesMessage } from "./memory-changes-message";
+import type { MemoryDreamTurn } from "./memory-dreams";
 import { type FinishCheckMode, type PlanContinuation, promisesWork, waitsForUser } from "./plan-continuation";
 import { PLAN_UPDATED_METHOD, planFromNotification } from "./plan-updates";
 import {
@@ -275,6 +276,7 @@ export interface TurnHooks {
   requeueChannelDelivery(deliveryId: string, continueWork?: boolean): Effect.Effect<boolean>;
   keepChannelDelivery(deliveryId: string): Effect.Effect<boolean>;
   quietRoutineDelivery(deliveryId: string): boolean;
+  quietWaitDelivery(deliveryId: string): boolean;
   taskForThread(threadId: string): string | null;
   inMessagingLane(agentId: string, threadId: string): boolean;
   isRoutineThread(threadId: string): boolean;
@@ -287,6 +289,7 @@ export interface TurnHooks {
     sideThreadId: string | null,
     counts: boolean,
     memoryCommitted: boolean,
+    dreamTurn?: MemoryDreamTurn,
   ): Effect.Effect<void>;
   turnStopped(agentId: string, taskId: string | null, turnId: string): boolean;
   hasOpenWait(agentId: string, deliveryIds: readonly string[]): boolean;
@@ -2165,6 +2168,12 @@ export class TurnLifecycle {
     noUpdateCalled = false,
     answered: (delivery: QueueDelivery) => boolean = () => false,
   ): boolean {
+    if (
+      noUpdateCalled &&
+      deliveries.length > 0 &&
+      deliveries.every(({ delivery }) => this.#hooks.quietWaitDelivery(delivery.id))
+    )
+      return true;
     const publicThreadId = threadId === null ? null : this.#conversation.publicThreadId(agentId, threadId);
     return (
       deliveries.length > 0 &&
@@ -2201,7 +2210,6 @@ export class TurnLifecycle {
       const running = this.#runningTurns.get(turnId);
       this.#runningTurns.delete(turnId);
       this.#markEnded(turnId);
-      this.#completingTurns.add(turnId);
       const toolOutcomes = this.#traces.toolOutcomes(turnId);
       const trace = this.#traces.take(turnId, new Date().toISOString());
       const noUpdateSteps = this.#noUpdateSteps.get(turnId);
@@ -2827,32 +2835,54 @@ export class TurnLifecycle {
           deliveries.every(({ delivery }) => delivery.sender.kind !== "routine");
         const memoryCommitted = memoryChanges.some((change) => change.action !== "notChanged");
         const sideThreadId = taskTurn ? snapshot.threadId : null;
-        yield* this.#hooks.conversationTurnEnded(agentId, sideThreadId, counts, memoryCommitted);
+        const userDeliveries =
+          counts && !this.#hooks.inMessagingLane(agentId, publicThreadId)
+            ? new Set(
+                deliveries.filter(({ delivery }) => delivery.sender.kind === "user").map(({ delivery }) => delivery.id),
+              )
+            : null;
+        const dreamTurn = userDeliveries?.size
+          ? {
+              agentId,
+              threadId: sideThreadId,
+              turnId,
+              messages: snapshot.messages.filter(
+                (message) =>
+                  userDeliveries.has(message.id) || (message.author === "assistant" && message.turnId === turnId),
+              ),
+            }
+          : undefined;
+        yield* this.#hooks.conversationTurnEnded(agentId, sideThreadId, counts, memoryCommitted, dreamTurn);
       }
       if (shouldCompact) yield* this.#compaction.request(agentId, threadId);
       else this.#hooks.scheduleDrain(agentId);
     },
-    Effect.uninterruptible,
     (completion, agentId, threadId, turnId, status) =>
-      completion.pipe(
-        Effect.onError((cause) =>
-          Effect.andThen(
-            Effect.sync(() => this.#compaction.dropReservation(agentId, threadId, turnId)),
-            Cause.hasInterruptsOnly(cause)
-              ? Effect.void
-              : this.settleOrphanedTurn(agentId, threadId, turnId, status === "failed" ? "failed" : "interrupted"),
+      Effect.suspend(() => {
+        if (this.#completingTurns.has(turnId) || (this.hasEnded(turnId) && !this.#runningTurns.has(turnId)))
+          return Effect.void;
+        this.#completingTurns.add(turnId);
+        return completion.pipe(
+          Effect.onError((cause) =>
+            Effect.andThen(
+              Effect.sync(() => this.#compaction.dropReservation(agentId, threadId, turnId)),
+              Cause.hasInterruptsOnly(cause)
+                ? Effect.void
+                : this.settleOrphanedTurn(agentId, threadId, turnId, status === "failed" ? "failed" : "interrupted"),
+            ),
           ),
-        ),
-        Effect.ensuring(
-          Effect.andThen(
-            Effect.sync(() => {
-              this.#completingTurns.delete(turnId);
-              this.#quietChannelTurns.delete(turnId);
-            }),
-            () => this.#hooks.closeRoutineSession(threadId, this.#archivableRoutineSessions.delete(threadId)),
+          Effect.ensuring(
+            Effect.andThen(
+              Effect.sync(() => {
+                this.#completingTurns.delete(turnId);
+                this.#quietChannelTurns.delete(turnId);
+              }),
+              () => this.#hooks.closeRoutineSession(threadId, this.#archivableRoutineSessions.delete(threadId)),
+            ),
           ),
-        ),
-      ),
+        );
+      }),
+    Effect.uninterruptible,
   );
 
   readonly settleOrphanedTurn = Effect.fn("TurnLifecycle.settleOrphanedTurn")(function* (

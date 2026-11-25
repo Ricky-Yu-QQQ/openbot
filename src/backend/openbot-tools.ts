@@ -34,7 +34,7 @@ import {
   organizeLibraryToolSchema,
 } from "./agent/library-folder-tools";
 import { MCP_SERVER_TOOL_DEFINITIONS } from "./agent/mcp-tools";
-import { MEMORY_RECALL_TOOL_DEFINITIONS } from "./agent/memory-tool-inputs";
+import { MEMORY_RECALL_TOOL_DEFINITIONS, memoryScopeShape, scopedMemoryRevision } from "./agent/memory-tool-inputs";
 import {
   createAgentToolSchema,
   listModelsToolSchema,
@@ -663,19 +663,21 @@ export const OPENBOT_TOOL_DEFINITIONS: readonly OpenBotToolDefinition[] = [
   ...MEMORY_RECALL_TOOL_DEFINITIONS,
   {
     name: "remember",
-    description: `Stage one durable memory for this agent, up to ${INPUT_LIMITS.agentMemoryText} characters. memoryId corrects or merges a saved memory. New entries are searchable unless inclusion is essential. A site, host or URL, shows it on its pages. Commits only if the turn completes.`,
+    description: `Stage one durable memory, up to ${INPUT_LIMITS.agentMemoryText} characters. The default scope is private to this agent. Use user or project only when the user directly asks to share a fact. Project writes need a linked projectId from list_memories. Changing a shared memory needs the writer's memoryId and expectedRevision. Private entries support inclusion and site. Changes commit when the turn completes.`,
     shape: {
       text: z.string().min(1).max(INPUT_LIMITS.agentMemoryText),
       memoryId: z.string().optional(),
       inclusion: z.enum(["essential", "searchable"]).optional(),
       site: z.string().max(2048).optional(),
+      ...memoryScopeShape,
+      expectedRevision: scopedMemoryRevision,
     },
   },
   {
     name: "forget_memory",
     description:
-      "Stage deletion of one saved memory when the user asks you to forget it, or when it is stale or merged into another memory and you need room under the memory limit. The change commits only if the current turn completes.",
-    shape: { memoryId: z.string().min(1) },
+      "Stage deletion of one private memory when the user asks or it is stale. Use scope, expectedRevision and projectId when applicable for a shared entry you wrote and the user asked you to remove. Commits when the turn completes.",
+    shape: { memoryId: z.string().min(1), ...memoryScopeShape, expectedRevision: scopedMemoryRevision },
   },
   {
     name: "ask_user",

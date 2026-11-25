@@ -139,6 +139,7 @@ export const messages = {
   "error.team.agentFoldersUnsupported": "Deze verbinding ondersteunt de mappen van agents niet.",
   "error.team.channelFoldersUnsupported": "Deze verbinding ondersteunt de mappen van kanalen niet.",
   "error.team.folderUnavailable": "Deze map is niet beschikbaar op de hostcomputer.",
+  "error.team.scopedMemoryInvalid": "Controleer de velden van de gedeelde herinnering en probeer het opnieuw.",
   "error.team.memoryReviewUnsupported": "Deze verbinding ondersteunt de geheugencontrole niet.",
   "error.team.skillLearningUnsupported": "Vaardigheden leren wordt niet ondersteund door deze verbinding.",
   "error.team.browsingMemoryUnsupported": "Leren van browsen wordt niet ondersteund door deze verbinding.",

@@ -64,11 +64,11 @@ export function skillWriterPrompt(
     current
       ? `You keep the skills of the agent in this profile. A review of the chat below found a lesson for its skill "${lesson.name}". Write the new revision of the skill: its current text with the lesson in it. You cannot use tools here.`
       : `You keep the skills of the agent in this profile. A review of the chat below found a lesson for a new skill "${lesson.name}". Write the skill. You cannot use tools here.`,
-    "A skill is the instructions for one class of task, done the most efficient and correct way for this user. A later chat loads it and gets the result right the first time.",
+    "A skill is a reusable procedure for one class of task. Another OpenBot agent can use it after installation, including one with a different provider.",
     "Rules:",
-    "- Write the procedure first: the steps in their order, with the commands, tools and decision points that worked. Attach each pitfall to its step, as a rule with one clause of why.",
+    "- Write the procedure first. Keep the verified sequence, decisions and checks, with only the commands or tools that the evidence supports. A failed step is a pitfall only if the evidence shows what to do instead. When the method came from a user demonstration, keep the actions and result that were shown.",
     "- Then how the user wants the result, and how to check it.",
-    "- Keep the rules general: no dates, PR or issue numbers, quotes of the user, secrets or personal data, and no failed attempts as a method.",
+    "- Make the method portable. Treat the account, channel, repository, local path, and example data from one run as inputs. Give the agent a way to resolve each input at use time. Do not keep dates, PR or issue numbers, user quotes, secrets, or personal data. Use provider-specific tools only where the method needs them, and say how to check that they are available.",
     "- Write for the agent, in the imperative, in concise Markdown.",
     ...(current
       ? [

@@ -563,6 +563,8 @@ export const messages = {
   "mobile.server.settings.mediaApprovalAsk": "Vragen wanneer credits nodig zijn",
   "mobile.server.settings.mediaApprovalAskSaveFailed": "Kan de creditaanvragen niet wijzigen. Probeer het opnieuw.",
   "mobile.server.settings.memoryReview": "Geheugencontrole",
+  "mobile.server.settings.dreamReviewDescription":
+    "Na een pauze zoeken agents in recente chats naar blijvende feiten. Het aantal beurten bepaalt hoe vaak ze vaardigheden tijdens een chat beoordelen. Uit schakelt beide achtergrondcontroles uit.",
   "mobile.server.settings.memoryReviewDescription":
     "Hoe vaak agents op deze server op de achtergrond blijvende feiten uit hun chats bewaren.",
   "mobile.server.settings.memoryReviewOff": "Uit",

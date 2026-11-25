@@ -155,6 +155,7 @@ export interface TaskReportState {
 export interface AnsweredRoutine {
   routineName: string;
   task: string;
+  quiet: boolean;
 }
 
 type TaggedThreadState = "working" | "queued" | "done" | "failed" | "stopped" | "idle";
@@ -385,7 +386,7 @@ function taskReportFraming(taskId: string, report: TaskReportState | null, waiti
     status,
     `The user can read the whole task in its tab. When the text ends with "${TASK_REPORT_CUT_MARK}", it is cut: openbot.history_read with this taskId gives the rest.`,
     ...running,
-    "While other tasks still run, tell the user in one line what is done, and give all results together after the last report. To continue a task, call openbot.message_task with {taskId, text}. To stop one, call openbot.close_task with {taskId}.",
+    "This report is an internal event. Start with the next step of the original request. Use what finished, verify anything the final answer depends on, and deliver each useful result when it is ready. When the answer depends on other tasks, do what you can now and give the combined result when they finish. Avoid repeating delivered results. To continue a task, call openbot.message_task with {taskId, text}. To stop one, call openbot.close_task with {taskId}.",
     ...(waiting.length === 0
       ? []
       : [
@@ -467,7 +468,11 @@ export function deliveryPromptInput(context: DeliveryContext, sources: DeliveryP
     const replyProtocol = answersRequest
       ? [
           routine
-            ? `This replies to a message you sent in a run of your routine "${routine.routineName}". That run has ended, so its task is below. Continue that task from this result now: do its next steps, such as a request to the next teammate, before you end this turn. Then give the result to the user naturally, starting with the teammate's name.`
+            ? `This replies to a message you sent in a run of your routine "${routine.routineName}". That run has ended, so its task is below. Continue that task from this result now: do its next steps, such as a request to the next teammate, before you end this turn. ${
+                routine.quiet
+                  ? `Follow the routine's notification conditions. Report a new actionable result, a blocker that needs the user, or an update the routine requests. When it is still waiting, the result is already handled, or there is no change to report, call ${ROUTINE_NO_UPDATE_TOOL} instead of a written answer.`
+                  : "Give the result to the user naturally, starting with the teammate's name."
+              }`
             : "This replies to a message you sent. Give the result to the user naturally, starting with the teammate's name.",
           "For partial or blocked work, you still own the request: finish the rest yourself, with a follow-up, or with a better teammate; do not repeat a failed call unchanged. Give the user the blocker and its Unblock action only when the user must act. When OpenBot has a plugin for the service and it is not in your tools, call openbot.suggest_marketplace_app and end your answer with the next field of its result.",
           `Reply to the teammate only for another requested action or new information that unblocks its work, with replyToMessageId "${delivery.messageId}", never with the same request or an acknowledgement.`,
@@ -508,15 +513,18 @@ export function deliveryPromptInput(context: DeliveryContext, sources: DeliveryP
   }
   const wokenWaits = sources.wokenWaits ?? [];
   if (delivery.sender.kind === "routine" && sources.continuesWait) {
+    const waits = wokenWaitsPromptText(wokenWaits);
     text = [
       "An event of an existing OpenBot routine continues a wait that you opened in this chat.",
       `Routine name: ${delivery.sender.routineName}`,
       "The routine run does the routine task in its own chat. Do not do the routine task here, and do not create, update, delete, or test routines.",
-      "Continue the work of this chat with the event, then give your answer as usual.",
+      waits
+        ? "Start with the next step of the original request. Use the event as evidence and verify anything that remains before you deliver the outcome."
+        : `The wait closed before this event arrived. Leave the request closed and end without a message. Call ${ROUTINE_NO_UPDATE_TOOL} instead of a written answer.`,
       ROUTINE_TASK_START,
       displayText,
       ROUTINE_TASK_END,
-      wokenWaitsPromptText(wokenWaits) ?? "The wait closed before this message. Do nothing more for it.",
+      ...(waits ? [waits] : []),
     ].join("\n");
   } else if (delivery.sender.kind === "routine") {
     const run = sources.routineRun;

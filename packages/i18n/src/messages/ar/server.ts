@@ -512,6 +512,8 @@ export const messages = {
   "server.settings.memoryLimitDescription": "عدد الذكريات التي يمكن لكل وكيل على هذا الخادم الاحتفاظ بها.",
   "server.settings.memoryLimitLoadFailed": "تعذّر تحميل حد الذاكرة لهذا الخادم.",
   "server.settings.memoryReview": "مراجعة الذاكرة",
+  "server.settings.dreamReviewDescription":
+    "يراجع الوكلاء المحادثات الأخيرة بعد توقف لاستخراج الحقائق طويلة الأجل. يحدد عدد الأدوار الفاصل بين مراجعات المهارات أثناء المحادثة. يوقف خيار الإيقاف كلتا المراجعتين في الخلفية.",
   "server.settings.memoryReviewDescription":
     "عدد المرات التي يحفظ فيها وكلاء هذا الخادم الحقائق الدائمة من دردشاتهم في الخلفية.",
   "server.settings.memoryReviewOff": "متوقف",

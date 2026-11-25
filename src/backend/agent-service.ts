@@ -63,6 +63,7 @@ import type {
   CreateChannelMemoryInput,
   CreateChannelRoutineInput,
   CreateRoutineInput,
+  CreateScopedMemoryInput,
   CustomProviderHarness,
   CustomProviderRestart,
   DeleteAgentMemoryInput,
@@ -70,6 +71,7 @@ import type {
   DeleteChannelRoutineInput,
   DeleteConversationMessageInput,
   DeleteRoutineInput,
+  DeleteScopedMemoryInput,
   DeleteSharedTableInput,
   DraftAttachment,
   DuplicateAgentResult,
@@ -112,6 +114,8 @@ import type {
   SaveMcpServerInput,
   SaveMcpSignInAppInput,
   SaveSkillSuggestionInput,
+  ScopedAgentMemory,
+  ScopedMemoryState,
   SendMessageInput,
   SentMessageStats,
   SetAgentHiddenInput,
@@ -135,6 +139,7 @@ import type {
   UpdateChannelRoutineInput,
   UpdateQueuedMessageInput,
   UpdateRoutineInput,
+  UpdateScopedMemoryInput,
   VoiceLiveEvent,
   VoiceLiveSession,
   VoiceLiveStart,
@@ -256,8 +261,9 @@ import { LiveVoice, type LiveVoiceOwner, type LiveVoiceRelayed, type LiveVoiceRe
 import { MailboxSync } from "./agent/mailbox-sync";
 import { type GitHubConnectorSource, McpGateway, type TestMcpServerOptions } from "./agent/mcp-gateway";
 import { agentFallbackMcpServers, type MarketplaceAppServer, mcpServersFromGateway } from "./agent/mcp-tools";
+import { MemoryDreams } from "./agent/memory-dreams";
 import { MemoryHold } from "./agent/memory-hold";
-import { MEMORY_REVIEW_MESSAGES, MemoryReview } from "./agent/memory-review";
+import { MEMORY_REVIEW_MESSAGES, MemoryReview, type MemoryReviewOptions } from "./agent/memory-review";
 import { MemoryReviewCursors } from "./agent/memory-review-cursors";
 import type { ReviewSkill } from "./agent/memory-review-prompt";
 import { MessageDeletion } from "./agent/message-deletion";
@@ -449,6 +455,9 @@ export interface AgentServiceOptions {
     mute: (person: CreditAsksPerson | null) => Effect.Effect<void, unknown>;
   };
   memoryReviewIdleMs?: number;
+  memoryDreamDebounceMs?: number;
+  memoryDreamRetryDelayMs?: number;
+  memoryDreamPollMs?: number;
   finishCheck?: boolean;
   preferredProvider?: AgentProvider;
   preferredModel?: AgentModelId | null;
@@ -583,6 +592,7 @@ export class AgentService extends EventEmitter<AgentServiceEvents> {
   readonly #memories: AgentMemories;
   readonly #instructionChanges = new InstructionsChanges();
   readonly #memoryReview: MemoryReview;
+  readonly #memoryDreams: MemoryDreams;
   readonly #waits: AgentWaits;
   readonly #tasks: AgentTasks;
   readonly #history: AgentHistoryTransfer;
@@ -813,8 +823,17 @@ export class AgentService extends EventEmitter<AgentServiceEvents> {
     const reviewSkills = options.reviewSkills;
     const reviewSkillsFull = options.reviewSkillsFull;
     const skillLearner = options.skillLearner;
-    this.#memoryReview = new MemoryReview({
-      memories: this.#memories,
+    const learningProvider: Pick<
+      MemoryReviewOptions,
+      | "profileClients"
+      | "listAgents"
+      | "models"
+      | "createProfileClient"
+      | "usageObserver"
+      | "redact"
+      | "stopping"
+      | "appendSystemMessage"
+    > = {
       profileClients: this.#profileClients,
       listAgents: () => this.listAgents(),
       models: (agent) =>
@@ -822,6 +841,26 @@ export class AgentService extends EventEmitter<AgentServiceEvents> {
       createProfileClient: (agent) => this.#providers.createProfileClient(agent.provider, agent.providerAccountId),
       usageObserver: (agent, model) =>
         sideSessionUsageObserver("memory-review", this.#store.database.usage, agent.id, agent.provider, model.id),
+      appendSystemMessage: (agentId, sideThreadId, message) =>
+        sideThreadId
+          ? this.#appendSideThreadSystemMessage(agentId, sideThreadId, message, "thread.memory-reviewed")
+          : this.#appendSystemMessage(agentId, message, "thread.memory-reviewed"),
+      redact: (text) => this.#mcp.redact(text),
+      stopping: () => this.#stopping,
+    };
+    this.#memoryDreams = new MemoryDreams({
+      ...learningProvider,
+      database: store.database,
+      memories: this.#memories,
+      memoryChanged: (agentId) => this.#memories.stateChanged(agentId),
+      enabled: () => this.#memoryReview.running(),
+      ...(options.userBrowsing ? { browsing: options.userBrowsing } : {}),
+      ...(options.memoryDreamDebounceMs === undefined ? {} : { debounceMs: options.memoryDreamDebounceMs }),
+      ...(options.memoryDreamRetryDelayMs === undefined ? {} : { retryDelayMs: options.memoryDreamRetryDelayMs }),
+      ...(options.memoryDreamPollMs === undefined ? {} : { pollMs: options.memoryDreamPollMs }),
+    });
+    this.#memoryReview = new MemoryReview({
+      ...learningProvider,
       chat: (agentId, sideThreadId) => {
         const loaded = sideThreadId
           ? this.#conversation.loadedExecutionSnapshot(sideThreadId)
@@ -843,14 +882,9 @@ export class AgentService extends EventEmitter<AgentServiceEvents> {
             : this.#conversation.loadedSnapshot(agentId)
           )?.activeTurnId,
         ),
-      appendSystemMessage: (agentId, sideThreadId, message) =>
-        sideThreadId
-          ? this.#appendSideThreadSystemMessage(agentId, sideThreadId, message, "thread.memory-reviewed")
-          : this.#appendSystemMessage(agentId, message, "thread.memory-reviewed"),
       ...(reviewSkills ? { skills: reviewSkills } : {}),
       ...(reviewSkillsFull ? { skillsFull: reviewSkillsFull } : {}),
       ...(options.skillLearning ? { skillLearning: options.skillLearning } : {}),
-      ...(options.userBrowsing ? { browsing: options.userBrowsing } : {}),
       ...(skillLearner
         ? {
             skillLearner: {
@@ -859,8 +893,6 @@ export class AgentService extends EventEmitter<AgentServiceEvents> {
             },
           }
         : {}),
-      redact: (text) => this.#mcp.redact(text),
-      stopping: () => this.#stopping,
       ...(options.memoryReviewIdleMs === undefined ? {} : { idleMs: options.memoryReviewIdleMs }),
       ...(options.memoryReviewInterval ? { interval: options.memoryReviewInterval } : {}),
       cursors: new MemoryReviewCursors(join(store.database.userDataPath, "memory-review-cursors.json")),
@@ -1418,9 +1450,10 @@ export class AgentService extends EventEmitter<AgentServiceEvents> {
       ...(options.computerUseForegroundInput ? { computerUseForegroundInput: true } : {}),
       ...(options.responseStyle ? { responseStyle: options.responseStyle } : {}),
       memoryReview: () => this.#memoryReview.running(),
-      skillRevision: () => options.skillLearning?.() === "automatic",
+      skillRevision: () => this.#localSkillTools !== undefined && options.skillLearning?.() === "automatic",
       sectionTeammates: (agentId) => this.sectionTeammates(agentId),
       channelThread: (threadId) => this.channels.store.channelForThread(threadId) !== null,
+      messagingThread: (threadId) => this.messaging.store.linkForThread(threadId) !== null,
       branchThread: (threadId) => this.#tasks.isBranchThread(threadId),
       importedHistory: (threadId) => store.database.threadHasEvent(threadId, HISTORY_IMPORTED_EVENT),
       routineThread: (threadId) => this.#tasks.isRoutineThreadId(threadId),
@@ -2004,9 +2037,12 @@ export class AgentService extends EventEmitter<AgentServiceEvents> {
         requeueChannelDelivery: (deliveryId, continueWork) => this.#requeueChannelDelivery(deliveryId, continueWork),
         keepChannelDelivery: (deliveryId) => this.channels.keepForRetry(deliveryId),
         quietRoutineDelivery: (deliveryId) => this.#routines.quietRunForDelivery(deliveryId),
+        quietWaitDelivery: (deliveryId) => this.#routines.quietWaitDelivery(deliveryId),
         closeRoutineSession: (externalThreadId, archive) => this.#threads.closeRoutineThread(externalThreadId, archive),
-        conversationTurnEnded: (agentId, sideThreadId, counts, memoryCommitted) =>
-          this.#memoryReview.turnEnded(agentId, sideThreadId, counts, memoryCommitted),
+        conversationTurnEnded: (agentId, sideThreadId, counts, memoryCommitted, dreamTurn) =>
+          this.#memoryReview
+            .turnEnded(agentId, sideThreadId, counts, memoryCommitted)
+            .pipe(Effect.andThen(dreamTurn ? this.#memoryDreams.record(dreamTurn) : Effect.void)),
         turnStopped: (agentId, taskId, turnId) =>
           this.#stoppedTurn(agentId, taskId) === turnId || (taskId === null && this.#requestedNewChats.has(agentId)),
         hasOpenWait: (agentId, deliveryIds) =>
@@ -2086,7 +2122,11 @@ export class AgentService extends EventEmitter<AgentServiceEvents> {
             for (const threadId of threadIds) yield* this.#forgetExecutionThread(threadId);
             yield* lifecycleStep("clear agent channel contexts", () => this.channels.store.clearAgentContexts(agentId));
           }).pipe(Effect.mapError((failure) => new AgentRemovalFailed({ cause: failure.cause }))),
-        cancelMemoryReview: (agentId) => this.#memoryReview.cancel(agentId),
+        cancelMemoryReview: (agentId) =>
+          this.#memoryReview.cancel(agentId).pipe(
+            Effect.andThen(this.#memoryDreams.forgetAgent(agentId)),
+            Effect.mapError(({ cause }) => new AgentRemovalFailed({ cause })),
+          ),
         stopAgentProcess: (agentId) =>
           Effect.gen({ self: this }, function* () {
             yield* this.#providers
@@ -2144,6 +2184,7 @@ export class AgentService extends EventEmitter<AgentServiceEvents> {
       sidebarLayout: this.#sidebarLayout,
       libraryFolders: this.#libraryFolders,
       ...(this.#localSkillTools === undefined ? {} : { localSkillTools: this.#localSkillTools }),
+      automaticSkillLearning: () => options.skillLearning?.() === "automatic",
       ...(this.#routineFlowTools === undefined ? {} : { routineFlowTools: this.#routineFlowTools }),
       ...(this.#workflowTools === undefined ? {} : { workflowTools: this.#workflowTools }),
       ...(options.chosenTimezone === undefined ? {} : { chosenTimezone: options.chosenTimezone }),
@@ -2498,6 +2539,22 @@ export class AgentService extends EventEmitter<AgentServiceEvents> {
 
   listMemories(agentId: string): AgentMemory[] {
     return this.#memories.list(agentId);
+  }
+
+  listScopedMemories(agentId: string): ScopedMemoryState {
+    return this.#memories.listScoped(agentId);
+  }
+
+  createScopedMemory(input: CreateScopedMemoryInput): ScopedAgentMemory {
+    return this.#memories.createScoped(input);
+  }
+
+  updateScopedMemory(input: UpdateScopedMemoryInput): ScopedAgentMemory {
+    return this.#memories.updateScoped(input);
+  }
+
+  deleteScopedMemory(input: DeleteScopedMemoryInput): void {
+    this.#memories.deleteScoped(input);
   }
 
   getMemorySelection(agentId: string): AgentMemorySelectionState {
@@ -4286,7 +4343,9 @@ export class AgentService extends EventEmitter<AgentServiceEvents> {
       );
     }
     if (previous?.pendingRuntime && !agent.pendingRuntime) this.#drain.scheduleDrain(agent.id);
-    if (profileChanged) this.#conversation.unloadAgentThreads(agent.id);
+    if (input.additionalFolders !== undefined || input.excludedFolders !== undefined || input.access !== undefined)
+      this.#memories.stateChanged(agent.id);
+    else if (profileChanged) this.#conversation.unloadAgentThreads(agent.id);
     if (previous && workspaceAccessEnforced(previous) && !workspaceAccessEnforced(agent))
       this.#attention.answerGrantedRequests();
     this.#emit({ type: "agents-changed", agents: this.listAgents() });
@@ -5323,10 +5382,16 @@ export class AgentService extends EventEmitter<AgentServiceEvents> {
   }
 
   deleteAgent(agentId: string): Effect.Effect<void, AgentLifecycleFailed> {
-    return Effect.sync(() => this.#planContinuation.cancel(agentId)).pipe(
-      Effect.andThen(this.#removal.delete(agentId)),
-      Effect.mapError((failure) => new AgentLifecycleFailed({ operation: "deleteAgent", cause: failure.cause })),
-    );
+    return Effect.gen({ self: this }, function* () {
+      this.#planContinuation.cancel(agentId);
+      const scopes = yield* lifecycleStep("read agent memory scopes", () => this.#memories.writtenScopes(agentId));
+      yield* this.#removal
+        .delete(agentId)
+        .pipe(
+          Effect.mapError((failure) => new AgentLifecycleFailed({ operation: "deleteAgent", cause: failure.cause })),
+        );
+      this.#memories.refreshSharedMemories(scopes);
+    });
   }
 
   #deleteAgentAndPlaces(agentId: string): Effect.Effect<void, AgentLifecycleFailed> {
@@ -5434,6 +5499,7 @@ export class AgentService extends EventEmitter<AgentServiceEvents> {
     yield* this.#providers
       .start()
       .pipe(Effect.mapError((error) => new AgentLifecycleFailed({ operation: "start providers", cause: error.cause })));
+    yield* this.#memoryDreams.start();
     yield* lifecycleStep("publish queues", () => {
       for (const agent of this.#store.list()) this.#mailboxSync.emitQueue(agent.id);
     });
@@ -6061,6 +6127,7 @@ export class AgentService extends EventEmitter<AgentServiceEvents> {
 
   readonly stop = Effect.fn("AgentService.stop")(function* (this: AgentService) {
     this.#stopping = true;
+    yield* this.#memoryDreams.dispose();
     yield* this.#memoryReview.dispose();
     const channelStop = yield* Effect.forkChild(
       this.channels
@@ -6777,6 +6844,9 @@ export class AgentService extends EventEmitter<AgentServiceEvents> {
         throw new Error(sourceText("error.backend.threadStillRunning"));
     });
     yield* this.#forgetExecutionThread(task.threadId);
+    yield* this.#memoryDreams
+      .forgetThread(task.agentId, task.threadId)
+      .pipe(Effect.mapError(({ cause }) => new AgentLifecycleFailed({ operation: "delete task evidence", cause })));
     yield* lifecycleStep("delete task", () => {
       if (this.#mailbox.taskBusy(task.agentId, task.taskId))
         throw new Error(sourceText("error.backend.threadStillRunning"));

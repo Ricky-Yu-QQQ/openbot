@@ -20,6 +20,9 @@ const skillId = z.string().regex(/^local-skill-[\da-f-]{36}$/u);
 const revision = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
 export const createSkillSchema = z.object({ sourcePath }).strict();
 export const reviseSkillSchema = z.object({ skillId, expectedRevision: revision, sourcePath }).strict();
+const learnedFrom = z.enum(["repeat", "correction", "demonstration"]).optional();
+const createSkillToolSchema = createSkillSchema.extend({ learnedFrom });
+const reviseSkillToolSchema = reviseSkillSchema.extend({ learnedFrom });
 export const readSkillSchema = z.object({ skillId, revision: revision.optional() }).strict();
 const targetAgentId = z
   .string()
@@ -64,14 +67,14 @@ export const LOCAL_SKILL_TOOL_DEFINITIONS = [
   {
     name: "create_skill",
     description:
-      "Create a reusable local skill from a folder inside your workspace after the user asks to create a skill. Follow openbot-skill-creator. Saves to the shared local library and installs for you. Does not publish or execute scripts.",
-    shape: createSkillSchema.shape,
+      "Save a reusable skill from a workspace folder after the user asks, or when your instructions allow Automatic Skill Learning. For an automatic save, set learnedFrom to the evidence type. Follow openbot-skill-creator. Saves to the shared local library and installs for you. Does not publish or execute scripts.",
+    shape: createSkillToolSchema.shape,
   },
   {
     name: "revise_skill",
     description:
-      "Publish a local skill revision from a workspace folder when the user asks. Read first; supply expectedRevision. Installs for you only. Never edit installed copies: it blocks updates.",
-    shape: reviseSkillSchema.shape,
+      "Save a local skill revision from a workspace folder after the user asks, or when your instructions allow Automatic Skill Learning. For an automatic save, set learnedFrom to the evidence type. Read first and supply expectedRevision. Use a separate draft folder. Installs for you only.",
+    shape: reviseSkillToolSchema.shape,
   },
   {
     name: "list_local_skills",
@@ -130,16 +133,19 @@ export const runLocalSkillTool = Effect.fn("SkillTools.run")(function* (
   args: unknown,
   targetAgent: (agentId: string | undefined) => string,
   onChanged?: (event: SkillConversationEvent) => void,
+  mayLearn?: () => boolean,
 ) {
   switch (tool) {
     case "create_skill": {
-      const input = yield* toolStep(() => createSkillSchema.parse(args));
+      const { learnedFrom, ...input } = yield* toolStep(() => createSkillToolSchema.parse(args));
+      if (learnedFrom && !mayLearn?.()) return yield* automaticLearningRefused();
       const skill = yield* api.create({ agentId, ...input });
       onChanged?.({ action: "created", skillId: skill.id, revision: skill.version, skillName: skill.name });
       return skillToolDetail(skill);
     }
     case "revise_skill": {
-      const input = yield* toolStep(() => reviseSkillSchema.parse(args));
+      const { learnedFrom, ...input } = yield* toolStep(() => reviseSkillToolSchema.parse(args));
+      if (learnedFrom && !mayLearn?.()) return yield* automaticLearningRefused();
       const skill = yield* api.revise({ agentId, ...input });
       onChanged?.({ action: "revised", skillId: skill.id, revision: skill.version, skillName: skill.name });
       return skillToolDetail(skill);
@@ -188,3 +194,11 @@ export const runLocalSkillTool = Effect.fn("SkillTools.run")(function* (
       return yield* new ToolOperationFailed({ cause: new Error("Unknown local skill tool.") });
   }
 });
+
+function automaticLearningRefused(): ToolOperationFailed {
+  return new ToolOperationFailed({
+    cause: new Error(
+      "Automatic Skill Learning requires the current Automatic setting and a turn the user opened. Leave the skill unchanged and continue the task.",
+    ),
+  });
+}

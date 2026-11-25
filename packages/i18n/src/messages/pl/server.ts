@@ -450,6 +450,8 @@ export const messages = {
   "server.settings.memoryLimitDescription": "Ile wspomnień może przechowywać każdy agent na tym serwerze.",
   "server.settings.memoryLimitLoadFailed": "Nie udało się wczytać limitu wspomnień tego serwera.",
   "server.settings.memoryReview": "Przegląd wspomnień",
+  "server.settings.dreamReviewDescription":
+    "Po przerwie agenci przeglądają ostatnie rozmowy w poszukiwaniu trwałych informacji. Liczba tur określa odstęp między przeglądami umiejętności podczas rozmowy. Wyłączenie zatrzymuje oba przeglądy w tle.",
   "server.settings.memoryReviewDescription":
     "Jak często agenci na tym serwerze zapisują w tle trwałe fakty ze swoich czatów.",
   "server.settings.memoryReviewOff": "Wyłączony",

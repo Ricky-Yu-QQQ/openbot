@@ -315,6 +315,10 @@ export function normalizeMemoryText(value: string): string {
   return value;
 }
 
+export function memoryFactKey(text: string): string {
+  return text.trim().replace(/\s+/gu, " ").toLowerCase();
+}
+
 function memoryFromRow(row: DynamicRecord): MemoryEntry {
   const origin = requiredStringColumn(row, "origin");
   if (origin !== "automatic" && origin !== "manual") throw new Error("Invalid memory origin.");

@@ -177,63 +177,56 @@ Memory refresh behavior remains unchanged. The Codex fake-provider test proves t
 instructions are sent on resume; it does not prove native model adoption. Claude prompt snapshots
 stay off so they cannot freeze changed profile or memory text.
 
+## Scoped memory
+
+Agent settings > Memories has three scopes. Private entries belong to one agent and retain their
+essential or searchable selections. Shared user entries are available to agents on the same server.
+A project entry is available to agents linked to the same folder in Agent settings. An agent with
+restricted access skips a project when an excluded folder overlaps it. A project is identified by
+the normalized host path. Each writer manages its own shared entries with a revision check.
+
+The prompt includes private essential entries and applicable shared facts within its byte budget.
+It reads at most three projects in order of recent activity. The search tool can find other linked
+projects. Recall merges equivalent text. Current instructions and project requirements govern the
+task. For other conflicts, prefer private, project, then shared user memory. Memory off removes
+these entries from the prompt and tools. Channel and external chat threads skip the new shared
+scopes. The default `remember` scope is private. Shared tool writes require a direct request
+from a person who can manage the agent. An interrupted turn discards its staged writes.
+
+A joined client checks `scoped-agent-memories-v1` before it shows shared memory controls.
+The host checks manage access on each request. Existing private memory routes keep their previous
+semantics. A change to shared memory invalidates the prompt context of agents that can read it.
+
 ## Background memory review
 
-`agent/memory-review.ts` reviews an agent's memories in the background. Each conversation has its
-own count: the agent's own chat and each side thread. A review starts after 20 completed turns of a
-conversation, after 15 minutes with no turn in a conversation that has 3 or more new turns, when
-the user clears the chat, and when a side thread with new turns closes. Turns of channels,
-messaging threads and routine runs do not count. A turn in which the agent changes its memories
-itself starts the count again. While skill learning is not Off, the next review still reads that
-turn, because a saved memory does not hold how the agent did the task; with Off, the turn moves the
-last reviewed message. A deleted side thread is not reviewed, and its running review ends.
-The counts and the last reviewed message are in memory only; after a restart, a review reads the
-latest messages.
+`agent/memory-dreams.ts` keeps the last 12 settled direct user exchanges per agent. It redacts
+and bounds each side of the exchange and assigns an evidence ID. SQLite keeps pending evidence
+through restart. The review starts after 15 seconds without another settled exchange. An hourly
+poll can pick up to four agents for daily review of dated facts. A date can change how a plan is
+described. It cannot establish that the plan happened.
 
-While reviews run (Memory review is not Off), the developer instructions tell the agent to apply a
-correction of how it does one kind of task without a memory call or a word about saving it, unless
-the user asks it to remember: the review keeps it, as a skill or, with skill learning Off, as a
-memory. `ThreadLifecycle` reads `memoryReview()` at each start and resume of a session. A smoke run
-measured the correction turn at about 20,000 input tokens in one request, against about 63,000 in
-five requests when the agent saved the memory itself.
+The agent's configured provider proposes private memory additions, changes or removals. Each
+operation cites evidence in that batch. A nonempty proposal needs an affirmative verdict from a
+fresh provider session that sees the same evidence and proposed changes. Both sessions have tools
+off. The host validates the evidence, target, memory budget and revision, then commits the accepted
+batch in one SQLite transaction. A change to the snapshot repeats the review against the newer
+snapshot. A memory written explicitly or selected by the user is protected from automatic edits.
+Deleting a private memory records a hash of its text to prevent an automatic review from restoring
+it. Explicitly saving the fact again clears that hash.
 
-The number of turns is a setting of the server that runs the agents: Server settings > Memory >
-Memory review, with 10, 20 (the default) or 40 turns, or Off. An owner or admin of a joined server sets
-it through `memory-review-v1` (see [servers.md](servers.md)). Main owns
-`openbot-memory-review-v1.json` (`MemoryReviewPreferenceStore`) and passes
-`memoryReviewInterval()` to the agent service, which reads it at each use, so a change applies from
-the next turn. Off starts no review of any kind: not after turns, a pause, a clear or a closed side
-thread. The counts continue while it is off, so the first turn after it is on again can start a
-review.
+No-change, rejected and clock-only reviews stay quiet in chat. Accepted changes with a cited chat
+exchange appear in that conversation. The review uses the provider's listed lower-priced default
+model when available. Otherwise it uses the agent's configured model. The provider receives only
+the bounded, redacted evidence and private memory snapshot needed for review.
 
-The review is one profile-client generation without tools, on the agent's own provider. It uses
-the provider's default model (`defaultProviderModel`) when that model is listed and its standard
-input price in `usage-pricing.ts` is lower than the price of the agent's model, with that model's
-default reasoning effort. Otherwise, also when a price is not known, it uses the agent's own model
-and reasoning effort. Benchmark v2 measured the review quality on `claude-haiku-5-5`. The review
-does not reuse the main chat's prompt cache: its prompt and tools are not the chat's, so its input
-is billed at the full rate. It reads the agent's profile, its memories, and the conversation since the last review and after
-the latest context reset, with the side-question transcript budget. The prompt holds every
-essential memory and as many searchable memories as fit 12,000 characters: first those that share
-the most words with the reviewed conversation, then the newest. It states how many are not shown,
-so a review stays the same size at any memory limit. Chat and memory text pass through
-the secret redaction before the prompt is made. The model answers `add`, `update` and `forget`
-operations as JSON. `AgentMemories.applyReview` commits them as one turn through the checks of the
-memory tools: the memory limit, the essential budget, duplicates and the user's selections. A
-review does not change a memory that the user wrote or whose inclusion the user chose, a memory
-whose text changed after the review read it, or a memory whose text the redaction changed. A memory
-clear during the review drops all of its changes.
-
-Only one review runs at a time, and only when a profile-client slot stays free for the user. A
-review that cannot start waits, and starts when the running review ends or at the next turn. A
-clear's review that waits for longer reads the new chat, not the chat that the clear ended. A failed generation or an answer that is not JSON is logged
-and shows nothing. A usage limit is skipped silently and does not mark the model. The changes show as a
-memory-changes line with its own `memory-review-` turn id, in the conversation that was reviewed.
-While a turn of that conversation runs, the line waits for the turn to end. Agent deletion and service stop end a running review.
+Server settings > Memory > Memory review stops dream processing when set to Off. The 10, 20 and
+40 turn options continue to set the background Skill review cadence. Skills have their own
+review cursor and library workflow. Foreground calls can save a verified reusable method directly
+in Automatic mode. Ask first and Off keep explicit saves available.
 
 ### Skill suggestions
 
-The same review can ask the user to save a skill. Main passes `reviewSkills` to the agent service:
+The Skill review can ask the user to save a skill. Main passes `reviewSkills` to the agent service:
 the local read of the agent's skills (`listInstalledForChatTags`), with no Marketplace request.
 Without it, or when it fails, the review suggests nothing. The prompt adds the agent's skills, with
 `canUpdate` true only for a skill of the local library (`local-skill-<uuid>`), the texts of the
@@ -259,7 +252,7 @@ the review. Ask first shows the suggestion as a question, as below. Automatic sa
 without a question, as Hermes does.
 
 In the Automatic mode, the review's message is the lesson in one to three sentences, not a question.
-After the review commits its memory changes, a second profile-client generation without tools
+After the Skill review accepts a suggestion, a second profile-client generation without tools
 writes the skill (`agent/skill-learning.ts`, after the Hermes skill review): the procedure first,
 pitfalls on their steps, general rules only, in the user's language. It reads the lesson, the
 redacted reviewed chat and its work steps, and for an update the current description and
@@ -274,15 +267,12 @@ does not rewrite a skill whose text the redaction changes. When that is the case
 profile-client slot is free, or when the writer, the save or the install fails, the review shows
 the question instead, so the lesson is not lost.
 
-The answer's optional `skill` field is decoded apart from the operations, so a bad suggestion is
-dropped and the memory changes still apply. The review also drops an update of a skill that is not
-in the local library or that the agent does not have, and a new skill with the name of one the agent
-has, and an update of a skill that has a skill line (created, revised or installed) in the reviewed
-turns, because the agent already changed it. A line with a `memory-review-` turn id does not
+The review drops an update of a skill outside the local library or the agent's installed skills.
+It also drops a new skill with the name of one the agent has and proposals for a skill already
+created, revised or installed in the reviewed turns. A line with a `memory-review-` turn id does not
 count: after a clear, the line of the clear's review comes after the reset marker, so it is in the
 next reviewed turns, and the next lesson for that skill must still revise it. In the Ask first mode, an accepted suggestion is a system message with the item type `skill-suggestion:create` or
-`skill-suggestion:update:<skillId>` and the model's question as its text, shown after the
-memory-changes line, also when the review changed no memory. Clients that do not know the item type
+`skill-suggestion:update:<skillId>` and the model's question as its text, shown in the conversation. Clients that do not know the item type
 show it as the agent's message, and it counts as unread. The provider history does not have it, so
 `deliveryPromptInput` puts it, with the skill-writing rules, before the user's first message after
 it (`agent/skill-suggestion.ts`). When the user agrees, the agent saves the skill with

@@ -10,6 +10,12 @@ import { AGENT_INSTRUCTIONS_ROUTES } from "@openbot/contracts/team-protocol/agen
 import { AGENT_MEMORIES_CAPABILITY } from "@openbot/contracts/team-protocol/agent-memories-v1";
 import { runTeamEffect } from "@openbot/team-client";
 import {
+  createScopedMemory,
+  deleteScopedMemory,
+  readScopedMemories,
+  updateScopedMemory,
+} from "@openbot/team-client/scoped-agent-memories";
+import {
   addAgentFolder,
   addChannelFolder,
   browseAgentFolders,
@@ -50,17 +56,19 @@ function decodeMemory(value: unknown): AgentMemory {
 }
 
 export function webAgentMemoriesApi(
-  request: () => TeamApiRequest,
+  request: (serverId?: string) => TeamApiRequest,
   onHostEvent: HostEvents | undefined,
   hasCapability: (capability: string) => boolean,
 ): AgentMemoriesApi {
-  const memoryRequest: AgentMemoriesRequest<unknown> = (method, path, decode, body) =>
-    Effect.tryPromise({ try: () => request()(method, path, decode, body), catch: (cause) => cause });
+  const memoryRequest =
+    (serverId?: string): AgentMemoriesRequest<unknown> =>
+    (method, path, decode, body) =>
+      Effect.tryPromise({ try: () => request(serverId)(method, path, decode, body), catch: (cause) => cause });
   const paged = () => hasCapability(AGENT_MEMORIES_CAPABILITY);
   return {
-    listMemories: (agentId) => runTeamEffect(readAgentMemories(memoryRequest, agentId, paged())),
-    getMemorySelection: (agentId) => runTeamEffect(readAgentMemorySelection(memoryRequest, agentId, paged())),
-    setMemoryInclusion: (input) => runTeamEffect(setAgentMemoryInclusion(memoryRequest, input)),
+    listMemories: (agentId) => runTeamEffect(readAgentMemories(memoryRequest(), agentId, paged())),
+    getMemorySelection: (agentId) => runTeamEffect(readAgentMemorySelection(memoryRequest(), agentId, paged())),
+    setMemoryInclusion: (input) => runTeamEffect(setAgentMemoryInclusion(memoryRequest(), input)),
     createMemory: ({ agentId, text }) =>
       request()("POST", TEAM_API_ROUTES.agent.memories(agentId), decodeMemory, { text }),
     updateMemory: ({ agentId, memoryId, text }) =>
@@ -71,6 +79,10 @@ export function webAgentMemoriesApi(
     clearMemories: async (agentId) => {
       await request()("DELETE", TEAM_API_ROUTES.agent.memories(agentId), () => undefined);
     },
+    listScopedMemories: (agentId, serverId) => runTeamEffect(readScopedMemories(memoryRequest(serverId), agentId)),
+    createScopedMemory: (input, serverId) => runTeamEffect(createScopedMemory(memoryRequest(serverId), input)),
+    updateScopedMemory: (input, serverId) => runTeamEffect(updateScopedMemory(memoryRequest(serverId), input)),
+    deleteScopedMemory: (input, serverId) => runTeamEffect(deleteScopedMemory(memoryRequest(serverId), input)),
     onEvent: (listener) =>
       onHostEvent?.((event) => {
         if (event.type === "memories-changed") listener(event);

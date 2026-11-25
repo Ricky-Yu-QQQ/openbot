@@ -22,7 +22,10 @@ import { RESPONSE_STYLE_LABEL_KEYS, useServerPersonality } from "@/features/serv
 import { SettingsRow, SettingsSection } from "@/features/settings/components/settings-content";
 import { SettingsPicker, SettingsSwitch } from "@/features/settings/components/settings-controls";
 import { RowIcon } from "@/features/settings/components/settings-row-icon";
-import { useMobileWorkspaceActions } from "@/features/workspace/context/mobile-workspace-context";
+import {
+  useMobileWorkspaceActions,
+  useMobileWorkspaceSelector,
+} from "@/features/workspace/context/mobile-workspace-context";
 import { queryKeys } from "@/features/workspace/model/query-keys";
 import { haptics } from "@/shared/lib/haptics";
 import { type MobileText, useText } from "@/shared/lib/text";
@@ -150,6 +153,7 @@ export function ServerMemoryLimitRow({ serverId }: { serverId: string }) {
 
 export function ServerMemoryReviewRow({ serverId }: { serverId: string }) {
   const { t } = useText();
+  const dreamReview = useMobileWorkspaceSelector((workspace) => workspace.supportsScopedMemories(serverId));
   const { theme } = useUniwind();
   const { loadMemoryReview, setMemoryReview } = useMobileWorkspaceActions();
   const setting = useHostSetting(
@@ -164,7 +168,16 @@ export function ServerMemoryReviewRow({ serverId }: { serverId: string }) {
       ? t("mobile.server.settings.memoryReviewOff")
       : t("mobile.server.settings.memoryReviewTurns", { count: interval });
   return (
-    <SettingsSection footer={setting.error ?? t("mobile.server.settings.memoryReviewDescription")}>
+    <SettingsSection
+      footer={
+        setting.error ??
+        t(
+          dreamReview
+            ? "mobile.server.settings.dreamReviewDescription"
+            : "mobile.server.settings.memoryReviewDescription",
+        )
+      }
+    >
       <SettingsRow
         leading={<RowIcon icon={BrainCog} />}
         disclosure={false}

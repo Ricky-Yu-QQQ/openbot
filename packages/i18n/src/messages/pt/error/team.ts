@@ -142,6 +142,7 @@ export const messages = {
   "error.team.agentFoldersUnsupported": "Esta conexão não oferece suporte às pastas dos agentes.",
   "error.team.channelFoldersUnsupported": "Esta conexão não oferece suporte às pastas dos canais.",
   "error.team.folderUnavailable": "Esta pasta não está disponível no computador host.",
+  "error.team.scopedMemoryInvalid": "Verifique os campos da memória compartilhada e tente novamente.",
   "error.team.memoryReviewUnsupported": "Esta conexão não oferece suporte à revisão de memórias.",
   "error.team.skillLearningUnsupported": "Esta conexão não oferece suporte ao aprendizado de habilidades.",
   "error.team.browsingMemoryUnsupported": "Esta conexão não oferece suporte a aprender com a navegação.",

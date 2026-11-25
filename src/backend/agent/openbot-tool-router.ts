@@ -509,6 +509,7 @@ export interface OpenBotToolRouterOptions {
   sidebarLayout: AgentSidebar | null;
   libraryFolders: AgentLibraryFolders | null;
   localSkillTools?: (() => LocalSkillTools) | undefined;
+  automaticSkillLearning?: (() => boolean) | undefined;
   routineFlowTools?: (() => RoutineFlowTools) | undefined;
   workflowTools?: (() => WorkflowTools) | undefined;
   chosenTimezone?: (() => string | null) | undefined;
@@ -567,6 +568,7 @@ export class OpenBotToolRouter {
   readonly #sidebarLayout: AgentSidebar | null;
   readonly #libraryFolders: AgentLibraryFolders | null;
   readonly #localSkillTools: (() => LocalSkillTools) | undefined;
+  readonly #automaticSkillLearning: () => boolean;
   readonly #routineFlowTools: (() => RoutineFlowTools) | undefined;
   readonly #workflowTools: (() => WorkflowTools) | undefined;
   readonly #chosenTimezone: (() => string | null) | undefined;
@@ -639,6 +641,7 @@ export class OpenBotToolRouter {
     this.#sidebarLayout = options.sidebarLayout;
     this.#libraryFolders = options.libraryFolders;
     this.#localSkillTools = options.localSkillTools;
+    this.#automaticSkillLearning = options.automaticSkillLearning ?? (() => false);
     this.#routineFlowTools = options.routineFlowTools;
     this.#workflowTools = options.workflowTools;
     this.#chosenTimezone = options.chosenTimezone;
@@ -1959,6 +1962,8 @@ export class OpenBotToolRouter {
               this.#conversation.setSnapshot(senderAgentId, persisted);
               this.#conversation.publishConversation(persisted);
             },
+            () =>
+              this.#automaticSkillLearning() && this.#requestedByPerson(senderAgentId, params.turnId, params.threadId),
           ),
         );
         return {
@@ -2459,6 +2464,8 @@ export class OpenBotToolRouter {
       this.#channels.store.get(channelId).isolated
     ) {
       const args = isRecord(params.arguments) ? params.arguments : {};
+      if (args.scope === "user" || args.scope === "project")
+        return openBotToolFailure("Shared memories are unavailable in an isolated channel.");
       if (args.memoryId !== undefined)
         return openBotToolFailure(
           "This channel is isolated, so a memory from it cannot change your own memories. Save the corrected fact without memoryId: it becomes a channel memory.",
@@ -2482,17 +2489,31 @@ export class OpenBotToolRouter {
       );
     }
 
-    if (AGENT_MEMORY_TOOLS.has(params.tool) && !this.#memoryEnabled(senderAgentId))
-      return openBotToolFailure(
-        "OpenBot memory is off for you, so this tool does not work. Use a connected memory app instead, or tell the user that they can turn on OpenBot memory in your settings.",
+    if (AGENT_MEMORY_TOOLS.has(params.tool)) {
+      if (!this.#memoryEnabled(senderAgentId))
+        return openBotToolFailure(
+          "OpenBot memory is off for you, so this tool does not work. Use a connected memory app instead, or tell the user that they can turn on OpenBot memory in your settings.",
+        );
+      const readsShared =
+        !channelId &&
+        !this.#messaging.store.linkForThread(executionThreadId) &&
+        !this.#mailbox.turnServesExternalChat(senderAgentId, params.turnId);
+      const args = params.arguments;
+      const writesShared =
+        readsShared &&
+        (params.tool === "remember" || params.tool === "forget_memory") &&
+        isRecord(args) &&
+        (args.scope === "user" || args.scope === "project") &&
+        this.#canChangeSharedMemory(senderAgentId, params.turnId);
+      const memoryResult = this.#memories.handleTool(
+        params,
+        senderAgentId,
+        this.#hooks.redactMcpForAgent,
+        this.#hooks.turnUnfinished(params.turnId),
+        { read: readsShared, write: writesShared },
       );
-    const memoryResult = this.#memories.handleTool(
-      params,
-      senderAgentId,
-      this.#hooks.redactMcpForAgent,
-      this.#hooks.turnUnfinished(params.turnId),
-    );
-    if (memoryResult) return memoryResult;
+      if (memoryResult) return memoryResult;
+    }
 
     const callerThreadId = this.#conversation.publicThreadId(senderAgentId, params.threadId);
     const callerTaskId = this.#tasks.taskForThread(callerThreadId);
@@ -3319,6 +3340,19 @@ export class OpenBotToolRouter {
   #remoteMember(messageId: string): boolean {
     const member = this.#mailbox.senderMember(messageId);
     return member !== undefined && (this.#channels.hooks.remotePerson?.(member.id) ?? false);
+  }
+
+  #canChangeSharedMemory(agentId: string, turnId: string): boolean {
+    const deliveries = this.#mailbox.findDeliveriesByTurn(agentId, turnId);
+    return (
+      deliveries.length > 0 &&
+      deliveries.every(({ delivery }) => {
+        if (delivery.sender.kind !== "user") return false;
+        if (!this.#remoteMember(delivery.messageId)) return true;
+        const member = this.#mailbox.senderMember(delivery.messageId);
+        return !!member && this.#channels.hooks.personAgentLevel?.(member.id, agentId) === "manage";
+      })
+    );
   }
 
   #turnRequesters(agentId: string, turnId: string): string[] {

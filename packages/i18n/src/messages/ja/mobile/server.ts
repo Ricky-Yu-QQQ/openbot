@@ -557,6 +557,8 @@ export const messages = {
   "mobile.server.settings.mediaApprovalAskSaveFailed":
     "クレジットの確認設定を変更できませんでした。もう一度お試しください。",
   "mobile.server.settings.memoryReview": "メモリーの見直し",
+  "mobile.server.settings.dreamReviewDescription":
+    "会話が一段落すると、エージェントが最近のチャットを見直し、長く役立つ情報を整理します。ターン数は、チャット中にスキルを見直す間隔です。オフにすると、両方のバックグラウンド処理が停止します。",
   "mobile.server.settings.memoryReviewDescription":
     "このサーバーのエージェントが、チャットから長く使う事実をバックグラウンドで保存する頻度です。",
   "mobile.server.settings.memoryReviewOff": "オフ",

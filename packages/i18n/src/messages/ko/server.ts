@@ -437,6 +437,8 @@ export const messages = {
   "server.settings.memoryLimitDescription": "이 서버의 각 에이전트가 보관할 수 있는 메모리 수예요.",
   "server.settings.memoryLimitLoadFailed": "이 서버의 메모리 한도를 불러올 수 없었어요.",
   "server.settings.memoryReview": "메모리 검토",
+  "server.settings.dreamReviewDescription":
+    "대화가 잠시 멈추면 에이전트가 최근 채팅에서 오래 활용할 정보를 검토합니다. 턴 수는 채팅 중 스킬을 검토하는 간격을 정합니다. 끄면 두 백그라운드 검토가 모두 중지됩니다.",
   "server.settings.memoryReviewDescription":
     "이 서버의 에이전트가 채팅에서 오래 쓸 사실을 백그라운드에서 저장하는 빈도예요.",
   "server.settings.memoryReviewOff": "끄기",

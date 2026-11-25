@@ -211,6 +211,7 @@ export interface ConversationProps {
   onMarkUnread?: ((messageId: string) => Promise<void>) | undefined;
   onDeleteMessage?: ((messageId: string) => Promise<void>) | undefined;
   canDeleteMessage?: ((message: AgentMessage) => boolean) | undefined;
+  canManageAgent?: boolean;
   messagePins?: ConversationMessagePins | undefined;
   sendToChannel?:
     | { channels: { id: string; name: string }[]; onSend: (channelId: string, text: string) => void }

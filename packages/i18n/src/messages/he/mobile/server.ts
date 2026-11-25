@@ -661,6 +661,8 @@ export const messages = {
   "mobile.server.settings.mediaApprovalAsk": "לשאול כשצריך קרדיטים",
   "mobile.server.settings.mediaApprovalAskSaveFailed": "לא ניתן לשנות את בקשות הקרדיטים. אפשר לנסות שוב.",
   "mobile.server.settings.memoryReview": "סקירת זיכרון",
+  "mobile.server.settings.dreamReviewDescription":
+    "אחרי הפסקה, הסוכנים סוקרים שיחות אחרונות ומחפשים עובדות קבועות. מספר הסבבים קובע את מרווח סקירת המיומנויות במהלך שיחה. כיבוי משבית את שתי סקירות הרקע.",
   "mobile.server.settings.memoryReviewDescription":
     "באיזו תדירות סוכנים בשרת הזה שומרים ברקע עובדות מתמשכות מהצ'אטים שלהם.",
   "mobile.server.settings.memoryReviewOff": "כבוי",

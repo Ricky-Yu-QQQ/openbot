@@ -6,10 +6,12 @@ import { useText } from "@openbot/ui/text";
 import { createEffect, createMemo, createSignal, onCleanup, Show, untrack } from "solid-js";
 import { actionToast } from "../../action-toast";
 import { desktopAnalytics } from "../../analytics";
-import type { MemoriesPort } from "./memories-port";
+import type { MemoriesPort, ScopedMemoriesPort } from "./memories-port";
+import { type MemoryScope, MemoryScopeNavigation, ScopedMemoriesSettings } from "./ScopedMemoriesSettings";
 
 interface AgentMemoriesSettingsProps {
   port: MemoriesPort;
+  scoped?: ScopedMemoriesPort | undefined;
   open: boolean;
   onBack: () => void;
   onClose: () => void;
@@ -18,6 +20,7 @@ interface AgentMemoriesSettingsProps {
 
 export function AgentMemoriesSettings(props: AgentMemoriesSettingsProps) {
   const { t, errorMessage } = useText();
+  const [scope, setScope] = createSignal<MemoryScope>("agent");
   const [selection, setSelection] = createSignal<AgentMemorySelectionState | null>(null);
   const inclusionById = createMemo(() => {
     const state = selection();
@@ -79,6 +82,7 @@ export function AgentMemoriesSettings(props: AgentMemoriesSettingsProps) {
     ([open]) => {
       if (!open) return;
       setSelection(null);
+      setScope("agent");
       setClearConfirmation(false);
       void untrack(() => loadMemories());
     },
@@ -234,7 +238,7 @@ export function AgentMemoriesSettings(props: AgentMemoriesSettingsProps) {
 
   return (
     <>
-      <Show when={props.open}>
+      <Show when={props.open && (!props.scoped || scope() === "agent")}>
         <AgentMemoriesView
           ownerNoun={props.port.ownerNoun}
           ownerLabel={props.port.ownerLabel}
@@ -245,6 +249,7 @@ export function AgentMemoriesSettings(props: AgentMemoriesSettingsProps) {
           error={pageError()}
           reachedLimit={reachedLimit()}
           savingId={savingId()}
+          listHeader={props.scoped && <MemoryScopeNavigation scope="agent" onChange={setScope} />}
           onBack={props.onBack}
           onClose={props.onClose}
           onCreate={createMemory}
@@ -254,6 +259,18 @@ export function AgentMemoriesSettings(props: AgentMemoriesSettingsProps) {
           onLetAgentDecide={(memory) => void setInclusion(memory, "automatic")}
           onClearAll={() => setClearConfirmation(true)}
         />
+      </Show>
+      <Show when={props.open && scope() !== "agent" && props.scoped} keyed>
+        {(scoped) => (
+          <ScopedMemoriesSettings
+            api={scoped}
+            port={props.port}
+            scope={scope() === "project" ? "project" : "user"}
+            onScopeChange={setScope}
+            onBack={props.onBack}
+            onClose={props.onClose}
+          />
+        )}
       </Show>
       <ConfirmDialog
         open={clearConfirmation()}

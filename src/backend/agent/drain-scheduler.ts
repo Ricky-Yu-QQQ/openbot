@@ -1472,7 +1472,11 @@ export class DrainScheduler {
     if (delivery.sender.kind !== "agent" || !delivery.replyToMessageId) return null;
     const run = this.#mailbox.routineDeliveryOfRequest(delivery.recipientAgentId, delivery.replyToMessageId);
     if (run?.delivery.sender.kind !== "routine" || !this.#runsInOwnSession(run)) return null;
-    return { routineName: run.delivery.sender.routineName, task: run.delivery.text };
+    return {
+      routineName: run.delivery.sender.routineName,
+      task: run.delivery.text,
+      quiet: this.#routines.quietRunForDelivery(run.delivery.id),
+    };
   }
 
   readonly #settleUnstarted = Effect.fn("DrainScheduler.settleUnstarted")(

@@ -1,6 +1,7 @@
 import type { AgentAccessLevel, AgentAccessLevels, AgentAccessSnapshot, ServerSummary } from "@openbot/contracts/ipc";
 import { AGENT_ACCESS_CAPABILITY } from "@openbot/contracts/team-protocol/agent-access-v1";
 import { MESSAGE_DELETE_CAPABILITY } from "@openbot/contracts/team-protocol/message-delete-v1";
+import { SCOPED_AGENT_MEMORIES_CAPABILITY } from "@openbot/contracts/team-protocol/scoped-agent-memories-v1";
 import type { AgentMessage } from "@openbot/ui/data";
 import { createEffect, createSignal } from "solid-js";
 import { serverRoleCanAdminister, serverSupportsCapability } from "../servers/server-capabilities";
@@ -83,7 +84,8 @@ export function desktopAgentMessageDeleteAccess(
       const current = server();
       return current?.kind === "remote" &&
         !serverRoleCanAdminister(current) &&
-        serverSupportsCapability(current, MESSAGE_DELETE_CAPABILITY) &&
+        (serverSupportsCapability(current, MESSAGE_DELETE_CAPABILITY) ||
+          serverSupportsCapability(current, SCOPED_AGENT_MEMORIES_CAPABILITY)) &&
         serverSupportsCapability(current, AGENT_ACCESS_CAPABILITY)
         ? current.id
         : null;

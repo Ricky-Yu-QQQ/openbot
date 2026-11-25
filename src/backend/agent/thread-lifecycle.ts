@@ -180,6 +180,7 @@ export interface ThreadLifecycleOptions {
   skillRevision?: () => boolean;
   sectionTeammates?: (agentId: string) => SectionTeammates | null;
   channelThread?: (threadId: string) => boolean;
+  messagingThread?: (threadId: string) => boolean;
   branchThread?: (threadId: string) => boolean;
   importedHistory?: (threadId: string) => boolean;
   routineThread?: (threadId: string) => boolean;
@@ -215,6 +216,7 @@ export class ThreadLifecycle {
   readonly #skillRevision: () => boolean;
   readonly #sectionTeammates: (agentId: string) => SectionTeammates | null;
   readonly #channelThread: (threadId: string) => boolean;
+  readonly #messagingThread: (threadId: string) => boolean;
   readonly #branchThread: (threadId: string) => boolean;
   readonly #importedHistory: (threadId: string) => boolean;
   readonly #routineThread: (threadId: string) => boolean;
@@ -259,6 +261,7 @@ export class ThreadLifecycle {
     this.#skillRevision = options.skillRevision ?? (() => false);
     this.#sectionTeammates = options.sectionTeammates ?? (() => null);
     this.#channelThread = options.channelThread ?? (() => false);
+    this.#messagingThread = options.messagingThread ?? (() => false);
     this.#branchThread = options.branchThread ?? (() => false);
     this.#importedHistory = options.importedHistory ?? (() => false);
     this.#routineThread = options.routineThread ?? (() => false);
@@ -668,6 +671,7 @@ export class ThreadLifecycle {
         mcpServers,
         instructionsFile,
         yield* this.#workspaceSkills(agent, client),
+        publicThreadId,
       ),
       serviceName: "openbot",
       dynamicTools: visibleDynamicTools(client.provider),
@@ -1166,10 +1170,12 @@ export class ThreadLifecycle {
     sideThread = false,
     mcpServers: readonly McpServerConfig[],
     instructionsFile: InstructionsFileInPrompt,
-    workspaceSkills: readonly string[] = [],
+    workspaceSkills: readonly string[],
+    publicThreadId: string,
   ): DynamicRecord {
     const memoryEnabled = agentMemoryEnabled(agent);
-    const memories = memoryEnabled ? this.#memories.essentialFor(agent.id) : [];
+    const includeShared = !this.#channelThread(publicThreadId) && !this.#messagingThread(publicThreadId);
+    const memories = memoryEnabled ? this.#memories.promptMemories(agent, includeShared) : [];
     const options = {
       computerUseInOwnChat,
       computerUseNotReady:
@@ -1323,6 +1329,7 @@ export class ThreadLifecycle {
         configs,
         instructionsFile,
         yield* this.#workspaceSkills(agent, client),
+        publicThreadId,
       ),
       ...(client.provider === "codex" ? {} : { dynamicTools: visibleDynamicTools(client.provider) }),
       ...(yield* this.codexConfigEffect(

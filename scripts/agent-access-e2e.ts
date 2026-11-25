@@ -8,6 +8,7 @@ import {
   type AgentAccessSnapshot,
   decodeAgentAccessSnapshot,
   decodeServerAuditLog,
+  isScopedAgentMemory,
   type ServerAuditLog,
 } from "@openbot/contracts/ipc";
 import { TEAM_API_ROUTES } from "@openbot/contracts/team-api-routes";
@@ -27,6 +28,11 @@ import { AGENT_MEMORY_INCLUSION_ROUTE } from "@openbot/contracts/team-protocol/a
 import { CHAT_COLORS_ROUTES } from "@openbot/contracts/team-protocol/chat-colors-v1";
 import { teamCapabilitiesForProtocol } from "@openbot/contracts/team-protocol/current";
 import {
+  SCOPED_AGENT_MEMORIES_CAPABILITY,
+  SCOPED_AGENT_MEMORY_PAGE_SIZE,
+  SCOPED_AGENT_MEMORY_ROUTES,
+} from "@openbot/contracts/team-protocol/scoped-agent-memories-v1";
+import {
   SERVER_AUDIT_CAPABILITY,
   SERVER_AUDIT_CODECS,
   SERVER_AUDIT_ROUTES,
@@ -34,7 +40,10 @@ import {
 import { STORAGE_ROUTES } from "@openbot/contracts/team-protocol/storage-v1";
 import { TEAM_PROTOCOL_V7 } from "@openbot/contracts/team-protocol/v7";
 import { TEAM_PROTOCOL_V9 } from "@openbot/contracts/team-protocol/v9";
+import { TEAM_PROTOCOL_V10 } from "@openbot/contracts/team-protocol/v10";
 import { sourceText } from "@openbot/i18n/source";
+import { readScopedMemories } from "@openbot/team-client/scoped-agent-memories";
+import type { AgentMemoriesRequest } from "@openbot/team-client/team-api-requests";
 import { plugin } from "bun";
 import { Effect } from "effect";
 import type { AgentBrowserHost } from "../src/backend/agent/turn-lifecycle";
@@ -197,6 +206,7 @@ const home = join(root, "home");
 
 interface Host {
   database: OpenBotDatabase;
+  agentStore: AgentStore;
   agents: AgentService;
   mailbox: MailboxStore;
   storage: StorageUsageService;
@@ -258,7 +268,7 @@ async function startHost(): Promise<Host> {
     storage,
   });
   const port = await Effect.runPromise(server.start());
-  return { database, agents, mailbox, storage, server, team, access, audit, port };
+  return { database, agentStore, agents, mailbox, storage, server, team, access, audit, port };
 }
 
 async function stopHost(): Promise<void> {
@@ -762,6 +772,138 @@ try {
     assert.equal(stored.roles[0]?.agents[copy], "chat", "The role did not get the copy.");
     assert.ok(!(await listedIds(setup.memberToken)).includes(copy), "The member sees the copy.");
     return { copy: stored.everyone[copy], role: stored.roles[0]?.agents[copy] };
+  });
+
+  await step("scoped memories: project access, writer checks, paging, revisions and legacy compatibility", async () => {
+    const { agents, agentStore } = current();
+    const protocol = TEAM_PROTOCOL_V10;
+    const capabilities = [SCOPED_AGENT_MEMORIES_CAPABILITY];
+    const routes = SCOPED_AGENT_MEMORY_ROUTES;
+    const supported = await call("GET", TEAM_API_ROUTES.compatibility, { protocol });
+    const older = await call("GET", TEAM_API_ROUTES.compatibility, { protocol: TEAM_PROTOCOL_V9 });
+    const advertised = record(supported.body, "V10 compatibility").capabilities;
+    const legacyCapabilities = record(older.body, "V9 compatibility").capabilities;
+    assert.ok(Array.isArray(advertised) && advertised.includes(SCOPED_AGENT_MEMORIES_CAPABILITY));
+    assert.ok(Array.isArray(legacyCapabilities) && !legacyCapabilities.includes(SCOPED_AGENT_MEMORIES_CAPABILITY));
+    const unsupported = await call("POST", routes.page, {
+      token: ownerToken,
+      body: { agentId: general, after: null },
+      protocol,
+      capabilities: [],
+    });
+    assert.equal(unsupported.status, 404);
+    const oldProtocol = await call("POST", routes.page, {
+      token: ownerToken,
+      body: { agentId: general, after: null },
+      protocol: TEAM_PROTOCOL_V9,
+      capabilities,
+    });
+    assert.equal(oldProtocol.status, 404);
+    const projectFolder = join(root, "linked-project");
+    mkdirSync(projectFolder, { recursive: true });
+    for (const agentId of [general, ops]) {
+      await runCauseEffect(agentStore.updateAgent({ agentId, additionalFolders: [projectFolder] }));
+    }
+    const post = (path: string, body: unknown, token = ownerToken) =>
+      call("POST", path, { token, protocol, capabilities, body });
+    const requestFor =
+      (token: string): AgentMemoriesRequest<unknown> =>
+      (method, path, decode, body) =>
+        Effect.tryPromise({
+          try: async () => {
+            const response = await call(method, path, { token, protocol, capabilities, body });
+            assert.equal(response.status, 200, refusal(response.body));
+            return decode(response.body);
+          },
+          catch: (cause) => cause,
+        });
+    const read = (agentId: string, token = ownerToken) =>
+      Effect.runPromise(readScopedMemories(requestFor(token), agentId));
+    const initial = await read(general, setup.memberToken);
+    const projectId = initial.projects[0]?.id;
+    assert.ok(projectId);
+    assert.deepEqual(initial.projects, [{ id: projectId, name: "linked-project" }]);
+    const denied = await post(routes.page, { agentId: ops, after: null }, setup.memberToken);
+    assert.equal(denied.status, 403);
+    assert.equal(record(denied.body, "denied access").error, sourceText("error.team.agentManageDenied"));
+    const unpublished = await post(routes.create, { agentId: general, text: "Bad target", scope: "user", projectId });
+    assert.equal(unpublished.status, 400);
+    const wrongFolder = await post(routes.create, {
+      agentId: legal,
+      text: "Private project",
+      scope: "project",
+      projectId,
+    });
+    assert.equal(wrongFolder.status, 400);
+    assert.equal(record(wrongFolder.body, "wrong project").error, sourceText("error.backend.scopedMemoryProject"));
+
+    const added = await post(routes.create, { agentId: general, text: "Build with Bun", scope: "project", projectId });
+    const shared = await post(
+      routes.create,
+      { agentId: general, text: "Use the Shanghai time zone", scope: "user" },
+      setup.memberToken,
+    );
+    assert.equal(added.status, 201);
+    assert.equal(shared.status, 201);
+    assert.ok(isScopedAgentMemory(added.body) && added.body.scope === "project" && added.body.writable);
+    assert.ok(isScopedAgentMemory(shared.body) && shared.body.scope === "user" && shared.body.writable);
+    const memory = added.body;
+    const sharedMemory = shared.body;
+    assert.deepEqual(
+      (await read(ops)).memories.find((entry) => entry.id === memory.id),
+      { ...memory, writable: false },
+    );
+    const other = await read(legal);
+    assert.deepEqual(other.memories, [{ ...sharedMemory, writable: false }]);
+    const notWriter = await post(routes.update, {
+      agentId: ops,
+      memoryId: memory.id,
+      expectedRevision: memory.revision,
+      text: "Build with a different runtime",
+    });
+    assert.equal(notWriter.status, 403);
+    assert.equal(record(notWriter.body, "cross-agent update").error, sourceText("error.backend.scopedMemoryOwner"));
+    const change = { agentId: general, memoryId: memory.id, expectedRevision: memory.revision };
+    const updated = await post(routes.update, { ...change, text: "Build with pinned Bun" });
+    assert.equal(updated.status, 200);
+    assert.ok(isScopedAgentMemory(updated.body));
+    assert.equal(updated.body.revision, memory.revision + 1);
+    const oldDelete = await post(routes.delete, change);
+    assert.equal(oldDelete.status, 409);
+    assert.equal(record(oldDelete.body, "stale revision").error, sourceText("error.backend.scopedMemoryConflict"));
+
+    for (let index = 1; index < SCOPED_AGENT_MEMORY_PAGE_SIZE; index += 1) {
+      agents.createScopedMemory({ agentId: general, text: `Shared routine ${index}`, scope: "user" });
+    }
+    const paged = await read(general);
+    assert.equal(paged.memories.length, SCOPED_AGENT_MEMORY_PAGE_SIZE + 1);
+    assert.equal(paged.memories.find((entry) => entry.id === memory.id)?.text, "Build with pinned Bun");
+    agents.createMemory({ agentId: general, text: "Agent-specific preference" });
+    const legacy = await call("GET", TEAM_API_ROUTES.agent.memories(general), {
+      token: ownerToken,
+      protocol: TEAM_PROTOCOL_V9,
+    });
+    assert.equal(legacy.status, 200);
+    assert.ok(Array.isArray(legacy.body));
+    assert.deepEqual(
+      legacy.body.map((entry) => record(entry, "private memory").text),
+      ["Agent-specific preference"],
+    );
+    agents.clearMemories(general);
+    assert.equal((await read(general)).memories.length, paged.memories.length);
+
+    await runCauseEffect(agentStore.updateAgent({ agentId: ops, additionalFolders: [] }));
+    assert.ok(!(await read(ops)).memories.some((entry) => entry.id === memory.id));
+    const deleted = await post(routes.delete, { ...change, expectedRevision: updated.body.revision });
+    assert.equal(deleted.status, 200);
+    assert.ok(!(await read(general)).memories.some((entry) => entry.id === memory.id));
+    return {
+      denied: denied.status,
+      crossWriter: notWriter.status,
+      staleRevision: oldDelete.status,
+      oldProtocol: oldProtocol.status,
+      pagedMemories: paged.memories.length,
+    };
   });
 
   report.passed = true;

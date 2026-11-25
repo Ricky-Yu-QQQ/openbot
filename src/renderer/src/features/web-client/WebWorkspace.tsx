@@ -92,6 +92,7 @@ import { PROVIDER_ACCOUNTS_CAPABILITY } from "@openbot/contracts/team-protocol/p
 import { ROUTINE_RECOVERY_CAPABILITY } from "@openbot/contracts/team-protocol/routine-recovery-v1";
 import { ROUTINE_RUN_PLACE_CAPABILITY } from "@openbot/contracts/team-protocol/routine-run-place-v1";
 import { ROUTINES_ONCE_CAPABILITY } from "@openbot/contracts/team-protocol/routines-once-v1";
+import { SCOPED_AGENT_MEMORIES_CAPABILITY } from "@openbot/contracts/team-protocol/scoped-agent-memories-v1";
 import { SIDE_QUESTION_CAPABILITY } from "@openbot/contracts/team-protocol/side-question-v1";
 import { SIGN_IN_RELAY_CAPABILITY } from "@openbot/contracts/team-protocol/sign-in-relay-v1";
 import { SKILL_LEARNING_CAPABILITY } from "@openbot/contracts/team-protocol/skill-learning-v1";
@@ -1087,7 +1088,7 @@ function WebWorkspaceFrame(props: WebWorkspaceProps) {
   const runtime = createWebConversationRuntime(
     workspace.runtime,
     () => workspace.state.host?.hostId ?? "",
-    workspace.runtime.admin ? () => hostRequest() : undefined,
+    workspace.runtime.admin ? hostRequest : undefined,
     workspace.onHostEvent,
     eventsEnabled,
     () =>
@@ -1924,7 +1925,11 @@ function WebWorkspaceFrame(props: WebWorkspaceProps) {
       const hostId = server()?.id;
       if (!hostId || workspace.state.status !== "online" || canAdministerServer(workspace.state.host?.role))
         return null;
-      return messageDeleteSupported() && workspace.state.capabilities.includes(AGENT_ACCESS_CAPABILITY) ? hostId : null;
+      const managesScopedMemories = workspace.state.capabilities.includes(SCOPED_AGENT_MEMORIES_CAPABILITY);
+      return (messageDeleteSupported() || managesScopedMemories) &&
+        workspace.state.capabilities.includes(AGENT_ACCESS_CAPABILITY)
+        ? hostId
+        : null;
     },
     ...hostAgentLevels,
   });
@@ -4218,6 +4223,7 @@ function WebWorkspaceFrame(props: WebWorkspaceProps) {
                   sendToChannel={sendToChannel()}
                   onDeleteMessage={agentDeleteMessageAction()}
                   canDeleteMessage={canDeleteAgentMessage}
+                  canManageAgent={deletesAnyAgentMessage(workspace.state.selectedId ?? undefined)}
                   messagePins={agentMessagePins()}
                   onLoadOlder={() => void workspace.older()}
                   discontinuous={workspace.conversation()?.around === true}

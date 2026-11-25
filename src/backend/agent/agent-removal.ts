@@ -24,7 +24,7 @@ export interface AgentRemovalHooks {
   listAgents(): AgentSummary[];
   deleteTasks(agentId: string): Effect.Effect<void, AgentRemovalFailed>;
   clearChannelContexts(agentId: string): Effect.Effect<void, AgentRemovalFailed>;
-  cancelMemoryReview(agentId: string): Effect.Effect<void>;
+  cancelMemoryReview(agentId: string): Effect.Effect<void, AgentRemovalFailed>;
   stopAgentProcess(agentId: string): Effect.Effect<boolean, AgentRemovalFailed>;
   releaseFolderHolders(agentId: string): Effect.Effect<boolean, AgentRemovalFailed>;
   folderHeld(agentId: string): boolean;

@@ -439,6 +439,8 @@ export const messages = {
   "server.settings.memoryLimitDescription": "Quante memorie può conservare ogni agente su questo server.",
   "server.settings.memoryLimitLoadFailed": "Impossibile caricare il limite di memorie di questo server.",
   "server.settings.memoryReview": "Revisione delle memorie",
+  "server.settings.dreamReviewDescription":
+    "Dopo una pausa, gli agenti cercano fatti duraturi nelle chat recenti. Il numero di turni fissa l’intervallo di revisione delle competenze durante una chat. Disattivato interrompe entrambe le revisioni in background.",
   "server.settings.memoryReviewDescription":
     "Ogni quanto gli agenti di questo server salvano in background i fatti duraturi delle loro chat.",
   "server.settings.memoryReviewOff": "Disattivata",

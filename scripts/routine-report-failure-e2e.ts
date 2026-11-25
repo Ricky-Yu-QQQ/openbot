@@ -48,10 +48,19 @@ const NOTICE_TEXT = "Before the check: I run one harmless command and report the
 const LINK_REASON = "The mirror is down.";
 
 interface FakeCall {
-  tool: "routine_report_failure" | "routine_no_update" | "list_routines" | "send_message" | "update_routine";
+  tool:
+    | "routine_report_failure"
+    | "routine_no_update"
+    | "list_routines"
+    | "send_message"
+    | "update_routine"
+    | "await_event"
+    | "close_wait";
   arguments: {
     reason?: string;
     routineId?: string;
+    note?: string;
+    waitId?: string;
     active?: boolean;
     agentId?: string;
     recipientAgentIds?: string[];
@@ -104,7 +113,9 @@ const finish = (turn) => {
   }
   const item = { type: "agentMessage", id: "message-" + turnId, text: turn.reply, phase: "final_answer" };
   write({ method: "item/completed", params: { threadId, turnId, item } });
-  write({ method: "turn/completed", params: { threadId, turn: { id: turnId, status: "completed" } } });
+  const completion = { method: "turn/completed", params: { threadId, turn: { id: turnId, status: "completed" } } };
+  write(completion);
+  if (turn.replayCompletion) write(completion);
 };
 const callNext = (turn) => {
   if (turn.stopped) return;
@@ -169,8 +180,8 @@ const answer = (message) => {
         write({ method: "item/started", params: { threadId: params.threadId, turnId, item: call } });
         write({ method: "item/completed", params: { threadId: params.threadId, turnId, item: { ...call, status: "completed", success: true, contentItems: [] } } });
       }
-      const reply = next ? "Relay report <<CALLS" + next[1] + "CALLS>>" : textOnly ? "The result went to the teammate." : turnCalls.length ? ${JSON.stringify(FAILED_ANSWER)} : "All good.";
-      return callNext({ threadId: params.threadId, turnId, calls: turnCalls, reply, providerFail: task.includes("PROVIDER-FAIL"), silentFail: task.includes("SILENT-FAIL"), emptyAnswer: task.includes("EMPTY-ANSWER"), quietHang: task.includes("QUIET-HANG"), quietLoop: task.includes("QUIET-LOOP"), noFinal: task.includes("NO-FINAL"), loops: 0 });
+      const reply = /<<ANSWER([\\s\\S]*?)ANSWER>>/.exec(task)?.[1] ?? (next ? "Relay report <<CALLS" + next[1] + "CALLS>>" : textOnly ? "The result went to the teammate." : turnCalls.length ? ${JSON.stringify(FAILED_ANSWER)} : "All good.");
+      return callNext({ threadId: params.threadId, turnId, calls: turnCalls, reply, providerFail: task.includes("PROVIDER-FAIL"), silentFail: task.includes("SILENT-FAIL"), emptyAnswer: task.includes("EMPTY-ANSWER"), quietHang: task.includes("QUIET-HANG"), quietLoop: task.includes("QUIET-LOOP"), noFinal: task.includes("NO-FINAL"), replayCompletion: task.includes("REPLAY-COMPLETION"), loops: 0 });
     }
     case "turn/interrupt": {
       log({ method: "turn/interrupt", threadId: params.threadId, turnId: params.turnId });
@@ -955,6 +966,67 @@ try {
       !events.some((event) => event.type === "turn-completed" && event.threadId === sideTask.threadId),
     { sideTurn, sideTask },
   );
+
+  const watchName = "Build check for the user's side chat";
+  const watch = createRoutine(checker.id, watchName, "Check the build and tell the user when it finishes.");
+  const watchNote = "Wait for the build to finish";
+  const watching = await runCauseEffect(
+    agents.startTask({
+      agentId: checker.id,
+      text: `Tell me when the build finishes. <<ANSWERI'll report the result when the build finishes.ANSWER>> ${calls({ tool: "await_event", arguments: { routineId: watch.id, note: watchNote } })}`,
+    }),
+  );
+  const wait = await waitFor("the user side chat's open wait", () =>
+    agents.listWaits(checker.id).waits.find((wait) => wait.note === watchNote),
+  );
+  await waitFor("the side chat's original turn to end", () =>
+    events.find((event) => event.type === "thread-turn-completed" && event.taskId === watching.id),
+  );
+  const backgroundRun = (payload: string) =>
+    runCauseEffect(
+      agents.runRoutineFromAutomation({ agentId: checker.id, routineId: watch.id, waitId: wait.id, payload }),
+    );
+  const pendingRun = await settledRun(
+    "Pending build check",
+    await backgroundRun(`Still running. NO-FINAL ${calls(noUpdate)}`),
+  );
+  const pendingResult = toolResults(pendingRun.delivery.turnId, "routine_no_update")[0]?.result;
+  const watchCompletions = () =>
+    events.filter((event) => event.type === "thread-turn-completed" && event.taskId === watching.id);
+  pass(
+    "A side-chat wait with no change stays open and sends no completion to the chat",
+    pendingResult?.success === true &&
+      pendingResult.contentItems.some((item) => item.text.includes('"quiet"')) &&
+      mailbox.taskIdForDelivery(pendingRun.delivery.id) === watching.id &&
+      agents.listWaits(checker.id).waits.some(({ id }) => id === wait.id) &&
+      watchCompletions().length === 1,
+    { pendingResult, status: pendingRun.run.status },
+  );
+  const outcome = "The build passed.";
+  const completedRun = await settledRun(
+    "Completed build check",
+    await backgroundRun(
+      `REPLAY-COMPLETION <<ANSWER${outcome}ANSWER>> ${calls({ tool: "close_wait", arguments: { waitId: wait.id } })}`,
+    ),
+  );
+  const finalCompletion = await waitFor(
+    "the side chat's final completion",
+    () =>
+      events.find(
+        (event) => event.type === "thread-turn-completed" && event.turn.turnId === completedRun.delivery.turnId,
+      ),
+    5_000,
+  );
+  pass(
+    "A completed wait delivers the result to its original side chat and closes the wait",
+    finalCompletion.type === "thread-turn-completed" &&
+      finalCompletion.taskId === watching.id &&
+      turnAnswer(checker.id, completedRun.delivery.turnId ?? "") === outcome &&
+      toolResults(completedRun.delivery.turnId, "close_wait")[0]?.result?.success === true &&
+      !agents.listWaits(checker.id).waits.some(({ id }) => id === wait.id),
+    { status: completedRun.run.status, final: turnAnswer(checker.id, completedRun.delivery.turnId ?? "") },
+  );
+
   const scriptPrompt = fakeEntries().find(
     (entry) => entry.method === "turn/start" && entry.turnId === quietFailedRun.delivery.turnId,
   )?.text;
@@ -1211,6 +1283,13 @@ try {
   );
   const quietAnswerTurnId = await answerTurn("Quiet ask");
   const quietAnswerResult = toolResults(quietAnswerTurnId, "routine_no_update")[0]?.result;
+  const followUpPrompt = (turnId: string) =>
+    fakeEntries().find((entry) => entry.method === "turn/start" && entry.turnId === turnId)?.text ?? "";
+  pass(
+    "The quiet follow-up keeps the saved notification conditions",
+    followUpPrompt(quietAnswerTurnId).includes("Follow the routine's notification conditions.") &&
+      followUpPrompt(quietAnswerTurnId).includes("a blocker that needs the user"),
+  );
   const answerEvents = (turnId: string) =>
     events.filter(
       (event) =>
@@ -1235,6 +1314,11 @@ try {
   const shownAnswerResult = toolResults(shownAnswerTurnId, "routine_no_update")[0]?.result;
   const testAnswers = store.database.readTurnAssistantMessages(checker.id, shownAnswerTurnId);
   pass(
+    "The manual Test follow-up calls for a result",
+    followUpPrompt(shownAnswerTurnId).includes("Give the result to the user naturally") &&
+      !followUpPrompt(shownAnswerTurnId).includes("Follow the routine's notification conditions."),
+  );
+  pass(
     "A teammate's answer to a request of a Test run shows, and routine_no_update is refused",
     shownAnswerResult?.success === false &&
       testAnswers.length > 0 &&
@@ -1248,6 +1332,7 @@ try {
   pass("A result destination gets a reported failure", pending.includes(healthRun.run.id));
   pass("A result destination still gets a succeeded run", pending.includes(plainRun.run.id));
   pass("A result destination gets nothing for a provider failure", !pending.includes(brokenRun.run.id));
+  pass("A replayed completion gives the side chat one final notification", watchCompletions().length === 2);
   report.passed = true;
 } catch (error) {
   report.error = error instanceof Error ? (error.stack ?? error.message) : String(error);

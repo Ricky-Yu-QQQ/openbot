@@ -650,6 +650,8 @@ export const messages = defineMessages("mobile.server", {
   "mobile.server.settings.mediaApprovalAsk": "Ask when credits are needed",
   "mobile.server.settings.mediaApprovalAskSaveFailed": "Could not change credit requests. Try again.",
   "mobile.server.settings.memoryReview": "Memory review",
+  "mobile.server.settings.dreamReviewDescription":
+    "Agents review recent chats for lasting facts after a pause. The turn count sets the skill review interval during a chat. Off disables both background reviews.",
   "mobile.server.settings.memoryReviewDescription":
     "How often agents on this server save lasting facts from their chats in the background.",
   "mobile.server.settings.memoryReviewOff": "Off",

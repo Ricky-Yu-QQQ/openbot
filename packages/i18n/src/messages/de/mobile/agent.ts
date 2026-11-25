@@ -644,6 +644,19 @@ export const messages = {
   "mobile.agent.home.sort.unreadFirst": "Ungelesen zuerst in Ordnern",
   "mobile.agent.route.appearance": "Aussehen",
   "mobile.agent.route.cropPhoto": "Bewegen und skalieren",
+  "mobile.agent.info.memory.scope.private": "Privat",
+  "mobile.agent.info.memory.scope.user": "Geteilt",
+  "mobile.agent.info.memory.scope.project": "Projekt",
+  "mobile.agent.info.memory.scope.userHelp": "Alle Agenten auf diesem Server können diese Erinnerungen nutzen.",
+  "mobile.agent.info.memory.scope.projectHelp":
+    "Agenten mit diesem verknüpften Ordner können diese Erinnerungen nutzen.",
+  "mobile.agent.info.memory.scope.folder": "Projektordner",
+  "mobile.agent.info.memory.scope.noProjects":
+    "Verknüpfe in den Einstellungen dieses Agenten einen Ordner, um Projekterinnerungen zu speichern.",
+  "mobile.agent.info.memory.scope.readOnly": "Von einem anderen Agenten gespeichert",
+  "mobile.agent.info.memory.scope.removeHelp":
+    "Dadurch wird die Erinnerung für alle Agenten gelöscht, die sie nutzen können.",
+  "mobile.agent.info.memory.scope.unavailable": "Geteilte Erinnerungen sind für diesen Agenten nicht verfügbar.",
   "mobile.agent.info.memory.inclusion.label": "Verwendung der Erinnerung",
   "mobile.agent.info.memory.inclusion.essential": "Immer einbezogen",
   "mobile.agent.info.memory.inclusion.searchable": "Bei Bedarf durchsuchen",

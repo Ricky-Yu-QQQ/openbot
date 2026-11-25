@@ -486,6 +486,8 @@ export const messages = {
   "server.settings.memoryLimitDescription": "כמה זיכרונות כל סוכן בשרת הזה יכול לשמור.",
   "server.settings.memoryLimitLoadFailed": "לא ניתן לטעון את מגבלת הזיכרונות של השרת הזה.",
   "server.settings.memoryReview": "סקירת זיכרון",
+  "server.settings.dreamReviewDescription":
+    "אחרי הפסקה, הסוכנים סוקרים שיחות אחרונות ומחפשים עובדות קבועות. מספר הסבבים קובע את מרווח סקירת המיומנויות במהלך שיחה. כיבוי משבית את שתי סקירות הרקע.",
   "server.settings.memoryReviewDescription": "באיזו תדירות סוכנים בשרת הזה שומרים ברקע עובדות מתמשכות מהצ'אטים שלהם.",
   "server.settings.memoryReviewOff": "כבוי",
   "server.settings.memoryReviewTurns": { one: "כל תור", two: "כל 2 תורות", other: "כל {count} תורות" },

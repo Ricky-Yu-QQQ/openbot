@@ -133,6 +133,7 @@ export const messages = {
   "error.team.agentFoldersUnsupported": "مجلدات الوكيل غير مدعومة في هذا الاتصال.",
   "error.team.channelFoldersUnsupported": "مجلدات القناة غير مدعومة في هذا الاتصال.",
   "error.team.folderUnavailable": "هذا المجلد غير متاح على حاسوب المضيف.",
+  "error.team.scopedMemoryInvalid": "تحقق من حقول الذاكرة المشتركة وحاول مرة أخرى.",
   "error.team.memoryReviewUnsupported": "مراجعة الذاكرة غير مدعومة في هذا الاتصال.",
   "error.team.skillLearningUnsupported": "تعلّم المهارات غير مدعوم في هذا الاتصال.",
   "error.team.browsingMemoryUnsupported": "هذا الاتصال لا يدعم التعلّم من التصفّح.",

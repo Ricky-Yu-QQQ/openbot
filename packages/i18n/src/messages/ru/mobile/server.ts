@@ -617,6 +617,8 @@ export const messages = {
   "mobile.server.settings.mediaApprovalAsk": "Спрашивать, когда нужны кредиты",
   "mobile.server.settings.mediaApprovalAskSaveFailed": "Не удалось изменить запросы кредитов. Повторите попытку.",
   "mobile.server.settings.memoryReview": "Проверка памяти",
+  "mobile.server.settings.dreamReviewDescription":
+    "После паузы агенты просматривают недавние чаты и ищут факты, которые стоит запомнить надолго. Число ходов задаёт интервал проверки навыков во время чата. Выключение останавливает обе фоновые проверки.",
   "mobile.server.settings.memoryReviewDescription":
     "Как часто агенты на этом сервере сохраняют в фоне устойчивые факты из своих чатов.",
   "mobile.server.settings.memoryReviewOff": "Выкл.",

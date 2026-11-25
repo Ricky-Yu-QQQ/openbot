@@ -38,6 +38,8 @@ import {
   isRoutineFeed,
   isRoutineRun,
   isRuntimePrompt,
+  isScopedAgentMemory,
+  isScopedMemoryState,
   isSharedTable,
   isSidebarLayoutSnapshot,
   isSidebarPinsSnapshot,
@@ -63,6 +65,8 @@ export const decodeAutomationRunCommand = guardedDecoder(isString, "run command 
 export const decodeSideQuestionAnswer = guardedDecoder(isString, "side question answer");
 export const decodeRoutineCalendar = guardedDecoder(isRoutineCalendar, "routine calendar response");
 export const decodeRoutineFeed = guardedDecoder(isRoutineFeed, "routine feed response");
+export const decodeScopedMemory = guardedDecoder(isScopedAgentMemory, "scoped memory response");
+export const decodeScopedMemories = guardedDecoder(isScopedMemoryState, "scoped memory list response");
 
 export function decodeProviderApiKeyState(value: unknown): ProviderApiKeyState {
   if (

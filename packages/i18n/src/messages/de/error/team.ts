@@ -146,6 +146,7 @@ export const messages = {
   "error.team.agentFoldersUnsupported": "Diese Verbindung unterstützt die Ordner der Agenten nicht.",
   "error.team.channelFoldersUnsupported": "Diese Verbindung unterstützt die Ordner von Kanälen nicht.",
   "error.team.folderUnavailable": "Dieser Ordner ist auf dem Host-Computer nicht verfügbar.",
+  "error.team.scopedMemoryInvalid": "Prüfe die Felder der geteilten Erinnerung und versuche es erneut.",
   "error.team.memoryReviewUnsupported": "Diese Verbindung unterstützt die Erinnerungsprüfung nicht.",
   "error.team.skillLearningUnsupported": "„Fähigkeiten lernen“ wird von dieser Verbindung nicht unterstützt.",
   "error.team.browsingMemoryUnsupported": "Lernen aus dem Browsen wird von dieser Verbindung nicht unterstützt.",

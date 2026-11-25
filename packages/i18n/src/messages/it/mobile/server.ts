@@ -559,6 +559,8 @@ export const messages = {
   "mobile.server.settings.mediaApprovalAsk": "Chiedi quando servono crediti",
   "mobile.server.settings.mediaApprovalAskSaveFailed": "Impossibile modificare le richieste di crediti. Riprova.",
   "mobile.server.settings.memoryReview": "Revisione delle memorie",
+  "mobile.server.settings.dreamReviewDescription":
+    "Dopo una pausa, gli agenti cercano fatti duraturi nelle chat recenti. Il numero di turni fissa l’intervallo di revisione delle competenze durante una chat. Disattivato interrompe entrambe le revisioni in background.",
   "mobile.server.settings.memoryReviewDescription":
     "Ogni quanto gli agenti di questo server salvano in background i fatti duraturi delle loro chat.",
   "mobile.server.settings.memoryReviewOff": "Disattivata",

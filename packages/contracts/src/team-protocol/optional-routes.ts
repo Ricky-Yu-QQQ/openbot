@@ -146,6 +146,7 @@ import { ROUTINE_RESULTS_CODECS } from "./routine-results-v1";
 import { ROUTINE_RUN_COMMAND_CODECS } from "./routine-run-command-v1";
 import { ROUTINE_RUN_PLACE_CODECS } from "./routine-run-place-v1";
 import { ROUTINES_ONCE_CODECS } from "./routines-once-v1";
+import { SCOPED_AGENT_MEMORY_CODECS } from "./scoped-agent-memories-v1";
 import { SERVER_AUDIT_CODECS } from "./server-audit-v1";
 import { SERVER_SAFE_MODE_CODECS } from "./server-safe-mode-v1";
 import { SHARED_TABLES_CODECS } from "./shared-tables-v1";
@@ -195,6 +196,7 @@ export type { OptionalRouteCodec } from "./admin-wire";
 const CODECS: ReadonlyMap<string, OptionalRouteCodec> = new Map([
   ...AGENT_ADMIN_CODECS,
   ...AGENT_MEMORIES_CODECS,
+  ...SCOPED_AGENT_MEMORY_CODECS,
   ...SKILLS_ADMIN_CODECS,
   ...SHARED_TABLES_CODECS,
   ...AGENT_INSTALL_CODECS,

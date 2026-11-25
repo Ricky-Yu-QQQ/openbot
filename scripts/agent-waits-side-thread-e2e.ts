@@ -244,6 +244,10 @@ try {
     const sidePrompt = promptText(agent.id, sideWait.wakeDeliveryId);
     assert.ok(sidePrompt.includes(opened.sideWait), "The side-thread turn names its wait.");
     assert.ok(
+      sidePrompt.includes("Give a result the user is waiting for even when the routine would normally stay quiet."),
+    );
+    assert.ok(sidePrompt.includes("leave the wait open and send no progress message."));
+    assert.ok(
       !sidePrompt.includes("Perform the task below now"),
       "The side-thread turn does not run the routine again.",
     );
@@ -310,6 +314,7 @@ try {
     assert.deepEqual(scheduler.wokenWaits(wakeDeliveryId), [], "Each wait of the side-thread message is closed.");
     const sidePrompt = promptText(agent.id, wakeDeliveryId);
     assert.ok(!sidePrompt.includes("Perform the task below now"), "The closed wait does not start a second run.");
+    assert.ok(sidePrompt.includes("Leave the request closed and end without a message."));
     const handoff = await runCauseEffect(
       scheduler.enqueueHandoff({
         run,

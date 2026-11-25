@@ -3,9 +3,20 @@ import { z } from "zod";
 
 const memoryId = z.string().min(1).max(INPUT_LIMITS.identifier);
 
+const memoryScope = z.enum(["agent", "user", "project"]).optional();
+const projectId = z.string().min(1).max(INPUT_LIMITS.identifier).optional();
+
+export const memoryScopeShape = {
+  scope: memoryScope,
+  projectId,
+};
+
+export const scopedMemoryRevision = z.number().int().min(1).max(Number.MAX_SAFE_INTEGER).optional();
+
 const searchMemoriesInput = z.strictObject({
   query: z.string().trim().min(1).max(256),
   limit: z.number().int().min(1).max(10).optional(),
+  ...memoryScopeShape,
 });
 
 export const searchMemoriesArguments = searchMemoriesInput.extend({
@@ -18,6 +29,7 @@ export const searchMemoriesArguments = searchMemoriesInput.extend({
 
 export const listMemoriesInput = z.strictObject({
   after: memoryId.nullable().optional(),
+  ...memoryScopeShape,
 });
 
 export const setMemoryInclusionInput = z.strictObject({
@@ -37,13 +49,13 @@ export const MEMORY_RECALL_TOOL_DEFINITIONS = [
   {
     name: "search_memories",
     description:
-      "Search your saved memories. Returns committed entries and their selection revisions. Search terms are words, not query operators.",
+      "Search private, linked-project and shared user memories available in this chat. Set scope to search only that scope. Search terms are words. Shared entries have their own revision and are editable only by the writer.",
     shape: searchMemoriesInput.shape,
   },
   {
     name: "list_memories",
     description:
-      "Read a bounded page of your saved memories for review or maintenance. Pass nextCursor as after to continue. Search is usually better for a specific fact.",
+      "List private memories by default and show which projects can share memories. Set scope user or project to list those memories. Pass nextCursor as after for the next page. Search is usually better for a specific fact.",
     shape: listMemoriesInput.shape,
   },
   {

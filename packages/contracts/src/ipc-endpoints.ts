@@ -556,6 +556,13 @@ import type {
   TestRoutineInput,
   UpdateRoutineInput,
 } from "./ipc-routines";
+import type {
+  CreateScopedMemoryInput,
+  DeleteScopedMemoryInput,
+  ScopedAgentMemory,
+  ScopedMemoryState,
+  UpdateScopedMemoryInput,
+} from "./ipc-scoped-memories";
 import type { ServerAuditLog } from "./ipc-server-audit";
 import type { DeleteSharedTableInput, SharedTable } from "./ipc-shared-tables";
 import type { SidebarLayoutAction, SidebarLayoutSnapshot } from "./ipc-sidebar-layout";
@@ -1657,6 +1664,10 @@ export const IPC_ENDPOINTS = {
     updateMemory: scopedRequest<UpdateAgentMemoryInput, AgentMemory>()("agent:update-memory"),
     deleteMemory: scopedRequest<DeleteAgentMemoryInput, void>()("agent:delete-memory"),
     clearMemories: scopedRequest<string, void>()("agent:clear-memories"),
+    listScopedMemories: scopedRequest<string, ScopedMemoryState>()("agent:list-scoped-memories"),
+    createScopedMemory: scopedRequest<CreateScopedMemoryInput, ScopedAgentMemory>()("agent:create-scoped-memory"),
+    updateScopedMemory: scopedRequest<UpdateScopedMemoryInput, ScopedAgentMemory>()("agent:update-scoped-memory"),
+    deleteScopedMemory: scopedRequest<DeleteScopedMemoryInput, void>()("agent:delete-scoped-memory"),
   },
   sharedTables: {
     listTables: scopedQuery<SharedTable[]>()("shared:list-tables"),

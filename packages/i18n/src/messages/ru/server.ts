@@ -449,6 +449,8 @@ export const messages = {
   "server.settings.memoryLimitDescription": "Сколько записей памяти может хранить каждый агент на этом сервере.",
   "server.settings.memoryLimitLoadFailed": "Не удалось загрузить лимит памяти этого сервера.",
   "server.settings.memoryReview": "Проверка памяти",
+  "server.settings.dreamReviewDescription":
+    "После паузы агенты просматривают недавние чаты и ищут факты, которые стоит запомнить надолго. Число ходов задаёт интервал проверки навыков во время чата. Выключение останавливает обе фоновые проверки.",
   "server.settings.memoryReviewDescription":
     "Как часто агенты на этом сервере сохраняют в фоне устойчивые факты из своих чатов.",
   "server.settings.memoryReviewOff": "Выкл.",

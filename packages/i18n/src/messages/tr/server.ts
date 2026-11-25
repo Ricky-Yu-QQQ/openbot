@@ -438,6 +438,8 @@ export const messages = {
   "server.settings.memoryLimitDescription": "Bu sunucudaki her ajanın tutabileceği bellek sayısı.",
   "server.settings.memoryLimitLoadFailed": "Bu sunucunun bellek sınırı yüklenemedi.",
   "server.settings.memoryReview": "Bellek incelemesi",
+  "server.settings.dreamReviewDescription":
+    "Ara verildiğinde aracılar kalıcı bilgiler için son sohbetleri inceler. Tur sayısı, sohbet sırasında beceri inceleme aralığını belirler. Kapalı seçeneği iki arka plan incelemesini de durdurur.",
   "server.settings.memoryReviewDescription":
     "Bu sunucudaki ajanların sohbetlerindeki kalıcı bilgileri arka planda ne sıklıkla kaydettiği.",
   "server.settings.memoryReviewOff": "Kapalı",

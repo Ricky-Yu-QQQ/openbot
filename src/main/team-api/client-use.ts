@@ -93,6 +93,7 @@ import { ROUTINE_RECOVERY_ROUTES } from "@openbot/contracts/team-protocol/routin
 import { ROUTINE_RESULTS_ROUTES } from "@openbot/contracts/team-protocol/routine-results-v1";
 import { ROUTINE_RUN_PLACE_ROUTES } from "@openbot/contracts/team-protocol/routine-run-place-v1";
 import { ROUTINES_ONCE_ROUTES } from "@openbot/contracts/team-protocol/routines-once-v1";
+import { SCOPED_AGENT_MEMORY_ROUTES } from "@openbot/contracts/team-protocol/scoped-agent-memories-v1";
 import { SERVER_AUDIT_ROUTES } from "@openbot/contracts/team-protocol/server-audit-v1";
 import { SHARED_TABLES_ROUTES } from "@openbot/contracts/team-protocol/shared-tables-v1";
 import { SIDEBAR_FOLDERS_ROUTES } from "@openbot/contracts/team-protocol/sidebar-folders-v1";
@@ -125,6 +126,7 @@ import { WORKFLOWS_SUNRA_ROUTES } from "@openbot/contracts/team-protocol/workflo
 import { WORKFLOWS_ROUTES } from "@openbot/contracts/team-protocol/workflows-v1";
 
 const PASSIVE_ROUTES: ReadonlySet<string> = new Set([
+  SCOPED_AGENT_MEMORY_ROUTES.page,
   TEAM_API_ROUTES.browser.preview,
   TEAM_API_ROUTES.browser.visible,
   CHANNEL_ROUTES.read,

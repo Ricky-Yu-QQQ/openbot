@@ -159,7 +159,7 @@ function webHostAdmin(
 export function createWebConversationRuntime(
   remote: WebWorkspaceRuntime,
   hostId: () => string,
-  adminRequest?: () => TeamApiRequest,
+  adminRequest?: (serverId?: string) => TeamApiRequest,
   onHostEvent?: HostEvents,
   eventsEnabled?: () => boolean,
   sessionSettingsEnabled?: () => boolean,

@@ -26,6 +26,7 @@ export function ServerMemoryReviewSetting(
   props: ServerMemoryReviewOptions & {
     serverId: string;
     disabled: boolean;
+    dreamReview?: boolean;
     menuMount: HTMLElement | undefined;
     run: (key: string, action: () => Promise<void>) => Promise<boolean>;
   },
@@ -84,7 +85,10 @@ export function ServerMemoryReviewSetting(
     <Item>
       <ItemContent>
         <ItemTitle id="server-settings-memory-review-label">{t("server.settings.memoryReview")}</ItemTitle>
-        <ItemDescription>{loadError() ?? t("server.settings.memoryReviewDescription")}</ItemDescription>
+        <ItemDescription>
+          {loadError() ??
+            t(props.dreamReview ? "server.settings.dreamReviewDescription" : "server.settings.memoryReviewDescription")}
+        </ItemDescription>
       </ItemContent>
       <Show when={settings()}>
         {(current) => (

@@ -1,32 +1,46 @@
-import { AGENT_MEMORY_CONTEXT_BUDGET_BYTES, essentialMemoryBytes } from "@openbot/contracts/agent-memory-context";
+import {
+  AGENT_MEMORY_CONTEXT_BUDGET_BYTES,
+  type ContextMemory,
+  essentialMemoryBytes,
+} from "@openbot/contracts/agent-memory-context";
 import { INPUT_LIMITS } from "@openbot/contracts/input-limits";
 import type {
   AgentEvent,
   AgentMemory,
   AgentMemorySelectionState,
+  AgentSummary,
   ConversationMemoryChange,
   CreateAgentMemoryInput,
+  CreateScopedMemoryInput,
   DeleteAgentMemoryInput,
+  DeleteScopedMemoryInput,
+  ScopedAgentMemory,
+  ScopedMemoryProject,
+  ScopedMemoryState,
+  ScopedMemoryTarget,
   SetAgentMemoryInclusionInput,
   UpdateAgentMemoryInput,
+  UpdateScopedMemoryInput,
 } from "@openbot/contracts/ipc";
 import { isString } from "@openbot/contracts/runtime-values";
 import { sourceText } from "@openbot/i18n/source";
 import { redactSecrets } from "@openbot/logging";
 import { z } from "zod";
-import {
-  type AgentMemoryListPage,
-  type AgentMemorySearchResult,
-  AgentMemorySelectionError,
-  AgentMemoryStore,
-} from "../agent-memory-store";
+import { AgentMemorySelectionError, AgentMemoryStore, type RetrievedAgentMemory } from "../agent-memory-store";
 import type { AgentStore } from "../agent-store";
-import { normalizeMemorySite, normalizeMemoryText } from "../memory-store";
+import { withTransaction } from "../database/sqlite-transaction";
+import { memoryFactKey, normalizeMemorySite, normalizeMemoryText } from "../memory-store";
 import { type DynamicToolCallParams, isRecord } from "../protocol";
 import type { ConversationRuntime } from "./conversation-runtime";
-import type { MemoryReviewOperation } from "./memory-review-prompt";
+import type { MemoryReviewOperation } from "./memory-dream-prompt";
 import { listMemoriesInput, searchMemoriesArguments, setMemoryInclusionInput } from "./memory-tool-inputs";
+import { type MemoryDreamCommit, type MemoryReviewBase, PrivateMemoryDreamStore } from "./private-memory-dream-store";
 import { type OpenBotToolResponse, openBotToolFailure, openBotToolResult } from "./routine-tools";
+import { scopedPromptMemories, searchScopedMemories } from "./scoped-memory-recall";
+import { ScopedMemoryError, ScopedMemoryStore, scopedMemoryProjects } from "./scoped-memory-store";
+import { ScopedMemoryTools } from "./scoped-memory-tools";
+
+export type { MemoryReviewBase } from "./private-memory-dream-store";
 
 type PendingMemoryMutation =
   | {
@@ -68,13 +82,6 @@ interface StagedMemoryFields {
   note?: string;
 }
 
-export interface MemoryReviewBase {
-  epoch: number;
-  limit: number;
-  essentialBytes: number;
-  memories: { memory: AgentMemory; inclusion: "essential" | "searchable"; userControlled: boolean }[];
-}
-
 export interface AgentMemoriesOptions {
   store: AgentStore;
   conversation: ConversationRuntime;
@@ -84,18 +91,26 @@ export interface AgentMemoriesOptions {
 }
 
 export class AgentMemories {
+  readonly #store: AgentStore;
   readonly #conversation: ConversationRuntime;
   readonly #emit: (event: AgentEvent) => void;
   readonly #emitError: (code: string, error: unknown, agentId?: string) => void;
   readonly #memories: AgentMemoryStore;
+  readonly #scoped: ScopedMemoryStore;
+  readonly #scopedTools: ScopedMemoryTools;
+  readonly #dreams: PrivateMemoryDreamStore;
   readonly #pending = new Map<string, PendingMemoryMutation[]>();
   readonly #epochs = new Map<string, number>();
 
   constructor(options: AgentMemoriesOptions) {
+    this.#store = options.store;
     this.#conversation = options.conversation;
     this.#emit = options.emit;
     this.#emitError = options.emitError;
     this.#memories = new AgentMemoryStore(options.store.database, options.limit);
+    this.#scoped = new ScopedMemoryStore(options.store.database);
+    this.#scopedTools = new ScopedMemoryTools(this.#scoped);
+    this.#dreams = new PrivateMemoryDreamStore(this.#memories);
   }
 
   limit(): number {
@@ -121,6 +136,11 @@ export class AgentMemories {
     return this.#memories.list(agentId).filter((memory) => ids.has(memory.id));
   }
 
+  promptMemories(agent: AgentSummary, includeShared: boolean): ContextMemory[] {
+    const own = this.essentialFor(agent.id);
+    return includeShared ? [...own, ...scopedPromptMemories(this.#scoped.list(agent), own)] : own;
+  }
+
   selectionState(agentId: string): AgentMemorySelectionState {
     this.#conversation.requireKnownAgent(agentId);
     return this.#memories.selectionState(agentId);
@@ -141,21 +161,30 @@ export class AgentMemories {
 
   create(input: CreateAgentMemoryInput): AgentMemory {
     this.#conversation.requireKnownAgent(input.agentId);
-    const memory = this.#memories.createManual(input.agentId, input.text);
+    const memory = withTransaction(this.#memories.database.connection, () => {
+      const saved = this.#memories.createManual(input.agentId, input.text);
+      this.#dreams.protect(saved);
+      return saved;
+    });
     this.stateChanged(input.agentId);
     return memory;
   }
 
   update(input: UpdateAgentMemoryInput): AgentMemory {
     this.#conversation.requireKnownAgent(input.agentId);
-    const memory = this.#memories.updateManual(input.agentId, input.memoryId, input.text);
+    const memory = withTransaction(this.#memories.database.connection, () => {
+      const previous = this.#memories.get(input.agentId, input.memoryId);
+      const saved = this.#memories.updateManual(input.agentId, input.memoryId, input.text);
+      this.#dreams.changedExplicit(previous, saved);
+      return saved;
+    });
     this.stateChanged(input.agentId);
     return memory;
   }
 
   delete(input: DeleteAgentMemoryInput): void {
     this.#conversation.requireKnownAgent(input.agentId);
-    if (!this.#memories.delete(input.agentId, input.memoryId)) {
+    if (!this.#forget(input.agentId, input.memoryId)) {
       throw new Error(sourceText("error.backend.memoryGone"));
     }
     this.stateChanged(input.agentId);
@@ -163,82 +192,92 @@ export class AgentMemories {
 
   clear(agentId: string): void {
     this.#conversation.requireKnownAgent(agentId);
+    const db = this.#memories.database.connection;
+    const removed = withTransaction(db, () => {
+      for (const memory of this.#memories.list(agentId)) this.#dreams.tombstone(memory);
+      db.prepare("DELETE FROM agent_memory_dream_evidence WHERE agent_id = ?").run(agentId);
+      return this.#memories.clear(agentId);
+    });
     this.#epochs.set(agentId, this.#epoch(agentId) + 1);
-    if (this.#memories.clear(agentId) > 0) this.stateChanged(agentId);
+    if (removed > 0) this.stateChanged(agentId);
+  }
+
+  #forget(agentId: string, memoryId: string, expectedUpdatedAt?: string): boolean {
+    return withTransaction(this.#memories.database.connection, () => {
+      const previous = this.#memories.get(agentId, memoryId);
+      if (!previous || !this.#memories.delete(agentId, memoryId, expectedUpdatedAt)) return false;
+      this.#dreams.tombstone(previous);
+      return true;
+    });
+  }
+
+  listScoped(agentId: string): ScopedMemoryState {
+    return this.#scoped.list(this.#conversation.requireKnownAgent(agentId));
+  }
+
+  createScoped(input: CreateScopedMemoryInput): ScopedAgentMemory {
+    const memory = this.#scoped.create(this.#conversation.requireKnownAgent(input.agentId), {
+      ...input,
+      text: redactSecrets(input.text),
+    });
+    this.#scopedChanged(memory);
+    return memory;
+  }
+
+  updateScoped(input: UpdateScopedMemoryInput): ScopedAgentMemory {
+    const memory = this.#scoped.update(this.#conversation.requireKnownAgent(input.agentId), {
+      ...input,
+      text: redactSecrets(input.text),
+    });
+    this.#scopedChanged(memory);
+    return memory;
+  }
+
+  deleteScoped(input: DeleteScopedMemoryInput): void {
+    const memory = this.#scoped.delete(this.#conversation.requireKnownAgent(input.agentId), input);
+    this.#scopedChanged(memory);
+  }
+
+  #scopedChanged(memory: ScopedAgentMemory): void {
+    this.refreshSharedMemories([memory]);
+  }
+
+  writtenScopes(agentId: string): ScopedMemoryTarget[] {
+    return this.#scoped.writtenScopes(agentId);
+  }
+
+  refreshSharedMemories(scopes: readonly ScopedMemoryTarget[]): void {
+    if (scopes.length === 0) return;
+    const sharedUser = scopes.some(({ scope }) => scope === "user");
+    const projectIds = new Set(scopes.flatMap((scope) => (scope.scope === "project" ? [scope.projectId] : [])));
+    for (const agent of this.#store.list()) {
+      if (sharedUser || scopedMemoryProjects(agent).some(({ id }) => projectIds.has(id))) this.stateChanged(agent.id);
+    }
   }
 
   duplicate(sourceAgentId: string, targetAgentId: string): void {
-    this.#memories.duplicate(sourceAgentId, targetAgentId);
+    withTransaction(this.#memories.database.connection, () => {
+      const explicit = new Set(
+        this.reviewBase(sourceAgentId)
+          .memories.filter((entry) => entry.explicit)
+          .map(({ memory }) => memory.text),
+      );
+      for (const memory of this.#memories.duplicate(sourceAgentId, targetAgentId))
+        if (explicit.has(memory.text)) this.#dreams.protect(memory);
+    });
   }
 
   reviewBase(agentId: string): MemoryReviewBase {
-    const selections = new Map(this.#memories.listSelections(agentId).map((entry) => [entry.memoryId, entry]));
-    const memories = this.#memories.list(agentId).map((memory) => ({
-      memory,
-      inclusion: selections.get(memory.id)?.inclusion ?? ("searchable" as const),
-      userControlled: selections.get(memory.id)?.userControlled ?? false,
-    }));
-    return {
-      epoch: this.#epoch(agentId),
-      limit: this.#memories.limit(),
-      essentialBytes: essentialMemoryBytes(
-        memories.filter((entry) => entry.inclusion === "essential").map((entry) => entry.memory),
-      ),
-      memories,
-    };
+    return this.#dreams.snapshot(agentId, this.#epoch(agentId));
   }
 
-  applyReview(
+  applyDream(
     agentId: string,
     base: MemoryReviewBase,
     operations: readonly MemoryReviewOperation[],
     turnId: string,
-  ): ConversationMemoryChange[] {
-    if (base.epoch !== this.#epoch(agentId)) return [];
-    const read = new Map(base.memories.map((entry) => [entry.memory.id, entry]));
-    const ordered = [
-      ...operations.filter((operation) => operation.type === "forget"),
-      ...operations.filter((operation) => operation.type === "update"),
-      ...operations.filter((operation) => operation.type === "add"),
-    ];
-    const changed = new Set(operations.flatMap((operation) => (operation.type === "add" ? [] : [operation.memoryId])));
-    const saved = new Set(
-      this.#memories
-        .list(agentId)
-        .filter((memory) => !changed.has(memory.id))
-        .map((memory) => memory.text),
-    );
-    ordered.forEach((operation, index) => {
-      if (operation.type === "add" && saved.has(normalizeMemoryText(operation.text))) return;
-      if (operation.type !== "add") {
-        const entry = read.get(operation.memoryId);
-        const current = this.#memories.get(agentId, operation.memoryId);
-        if (
-          !entry ||
-          entry.userControlled ||
-          entry.memory.origin === "manual" ||
-          current?.updatedAt !== entry.memory.updatedAt
-        )
-          return;
-      }
-      this.handleTool(
-        {
-          threadId: "",
-          turnId,
-          callId: `${turnId}:${index}`,
-          namespace: null,
-          tool: operation.type === "forget" ? "forget_memory" : "remember",
-          arguments:
-            operation.type === "forget"
-              ? { memoryId: operation.memoryId }
-              : operation.type === "update"
-                ? { memoryId: operation.memoryId, text: operation.text, ...reviewSite(operation.site) }
-                : { text: operation.text, inclusion: operation.inclusion, ...reviewSite(operation.site) },
-        },
-        agentId,
-      );
-    });
-    return this.finishTurn(turnId, "completed").get(agentId) ?? [];
+  ): MemoryDreamCommit {
+    return this.#dreams.apply(agentId, this.#epoch(agentId), base, operations, turnId);
   }
 
   handleTool(
@@ -246,12 +285,15 @@ export class AgentMemories {
     senderAgentId: string,
     redact: (value: string) => string = redactSecrets,
     turnRunning = true,
+    sharedAccess = { read: false, write: false },
   ): OpenBotToolResponse | null {
     try {
-      return this.#handleTool(params, senderAgentId, redact, turnRunning);
+      return this.#handleTool(params, senderAgentId, redact, turnRunning, sharedAccess);
     } catch (error) {
       const message =
-        error instanceof AgentMemorySelectionError ? error.message : sourceText("error.backend.memoryOperationFailed");
+        error instanceof AgentMemorySelectionError || error instanceof ScopedMemoryError
+          ? error.message
+          : sourceText("error.backend.memoryOperationFailed");
       return openBotToolFailure(message);
     }
   }
@@ -261,6 +303,7 @@ export class AgentMemories {
     senderAgentId: string,
     redact: (value: string) => string,
     turnRunning: boolean,
+    sharedAccess: { read: boolean; write: boolean },
   ): OpenBotToolResponse | null {
     if (params.tool === "search_memories") {
       const parsed = searchMemoriesArguments.safeParse(params.arguments);
@@ -270,8 +313,20 @@ export class AgentMemories {
             ? sourceText("error.backend.memorySearchQuery")
             : `${z.prettifyError(parsed.error)}\nCorrect the arguments and retry.`,
         );
+      const { scope, projectId, query, limit = 5 } = parsed.data;
+      if (projectId !== undefined && scope !== "project")
+        return openBotToolFailure("A projectId requires project scope.");
+      if (!sharedAccess.read && (scope === "user" || scope === "project"))
+        return openBotToolFailure("Shared memories are unavailable in this chat.");
+      const own =
+        scope === undefined || scope === "agent"
+          ? this.#memories.search(senderAgentId, query, limit)
+          : { memories: [], hasMore: false };
+      const shared =
+        sharedAccess.read && scope !== "agent" ? this.#sharedForRecall(senderAgentId, scope, projectId) : [];
+      const memories = uniqueMemoryFacts([...own.memories, ...searchScopedMemories(shared, query)]);
       const result = memoryRecallResult(
-        this.#memories.search(senderAgentId, parsed.data.query, parsed.data.limit),
+        { memories: memories.slice(0, limit), hasMore: own.hasMore || memories.length > limit },
         redact,
       );
       this.#emitRecallProgress(params, senderAgentId, result.count);
@@ -279,10 +334,33 @@ export class AgentMemories {
     }
     if (params.tool === "list_memories") {
       const parsed = listMemoriesInput.safeParse(params.arguments);
-      if (!parsed.success) return openBotToolFailure("after must be a memory ID or null.");
-      const result = memoryRecallResult(this.#memories.listPage(senderAgentId, parsed.data.after ?? null), redact);
+      if (!parsed.success) return openBotToolFailure("Provide a valid scope, projectId, and after cursor.");
+      const { after = null, scope, projectId } = parsed.data;
+      if (projectId !== undefined && scope !== "project")
+        return openBotToolFailure("A projectId requires project scope.");
+      if (!sharedAccess.read && (scope === "user" || scope === "project"))
+        return openBotToolFailure("Shared memories are unavailable in this chat.");
+      const page =
+        scope === "user" || scope === "project"
+          ? scopedMemoryPage(this.#sharedForRecall(senderAgentId, scope, projectId), after)
+          : this.#memories.listPage(senderAgentId, after);
+      const projects = sharedAccess.read
+        ? scopedMemoryProjects(this.#conversation.requireKnownAgent(senderAgentId))
+        : [];
+      const result = memoryRecallResult(
+        { ...page, ...(projects.length > 0 && after === null ? { projects } : {}) },
+        redact,
+      );
       this.#emitRecallProgress(params, senderAgentId, result.count);
       return result.response;
+    }
+    if (params.tool === "remember" || params.tool === "forget_memory") {
+      const args = params.arguments;
+      if (isRecord(args) && (args.scope !== undefined || args.projectId !== undefined)) {
+        const agent = this.#conversation.requireKnownAgent(senderAgentId);
+        const scoped = this.#scopedTools.stage(params, agent, sharedAccess.write && turnRunning, redact);
+        if (scoped) return scoped;
+      }
     }
     if (params.tool === "set_memory_inclusion") {
       const parsed = setMemoryInclusionInput.safeParse(params.arguments);
@@ -465,6 +543,15 @@ export class AgentMemories {
     const pending = this.#pending.get(turnId) ?? [];
     this.#pending.delete(turnId);
     const changes = new Map<string, ConversationMemoryChange[]>();
+    for (const { agentId, memory, change } of this.#scopedTools.finish(
+      turnId,
+      status === "completed",
+      (id) => this.#store.get(id),
+      this.#emitError,
+    )) {
+      if (memory) this.#scopedChanged(memory);
+      addChanges(changes, agentId, [change]);
+    }
     if (status !== "completed" || pending.length === 0) return changes;
 
     const affectedAgents = new Set<string>();
@@ -531,7 +618,7 @@ export class AgentMemories {
           this.#memories.getSelection(mutation.agentId, mutation.memoryId)?.revision ===
             revisionAfterOwnChanges(mutation.agentId, mutation.memoryId, mutation.expectedSelectionRevision)
         )
-          this.#memories.delete(mutation.agentId, mutation.memoryId, mutation.expectedUpdatedAt);
+          this.#forget(mutation.agentId, mutation.memoryId, mutation.expectedUpdatedAt);
       } catch (error) {
         this.#emitError("memory_commit_failed", error, mutation.agentId);
         addChanges(changes, mutation.agentId, this.#refusedChanges(mutation, previousMemory));
@@ -640,6 +727,7 @@ export class AgentMemories {
 
   #commitRemember(mutation: Extract<PendingMemoryMutation, { type: "remember" }>, createdMemories: Set<string>): void {
     this.#memories.withMemoryTransaction(() => {
+      const previous = mutation.memoryId ? this.#memories.get(mutation.agentId, mutation.memoryId) : null;
       const duplicate = this.#memories
         .list(mutation.agentId)
         .find((memory) => memory.id !== mutation.memoryId && memory.text === mutation.text);
@@ -678,6 +766,7 @@ export class AgentMemories {
         ...(mutation.site ? { site: mutation.site } : {}),
       });
       if (!memory) return;
+      this.#dreams.changedExplicit(previous, memory);
       const selection = this.#memories.getSelection(mutation.agentId, memory.id);
       if (!selection || selection.inclusion === mutation.inclusion || selection.userControlled) return;
       const next = [...this.essentialFor(mutation.agentId), memory];
@@ -692,6 +781,7 @@ export class AgentMemories {
 
   clearPending(): void {
     this.#pending.clear();
+    this.#scopedTools.clear();
   }
 
   stateChanged(agentId: string): void {
@@ -773,10 +863,47 @@ export class AgentMemories {
   #epoch(agentId: string): number {
     return this.#epochs.get(agentId) ?? 0;
   }
+
+  #sharedForRecall(agentId: string, scope?: "user" | "project", projectId?: string): ScopedAgentMemory[] {
+    const state = this.listScoped(agentId);
+    if (projectId !== undefined && !state.projects.some(({ id }) => id === projectId))
+      throw new ScopedMemoryError({ code: "project", message: sourceText("error.backend.scopedMemoryProject") });
+    return state.memories.filter(
+      (memory) =>
+        (scope === undefined || memory.scope === scope) && (projectId === undefined || memory.projectId === projectId),
+    );
+  }
+}
+type RecalledMemory = RetrievedAgentMemory | ScopedAgentMemory;
+
+interface MemoryRecallPage {
+  memories: RecalledMemory[];
+  hasMore: boolean;
+  nextCursor?: string | null;
+  projects?: ScopedMemoryProject[];
+}
+
+function uniqueMemoryFacts<T extends { text: string }>(memories: readonly T[]): T[] {
+  const seen = new Set<string>();
+  return memories.filter(({ text }) => {
+    const key = memoryFactKey(text);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+function scopedMemoryPage(memories: readonly ScopedAgentMemory[], after: string | null): MemoryRecallPage {
+  const remaining = memories
+    .filter(({ id }) => after === null || id > after)
+    .sort((first, second) => (first.id < second.id ? -1 : Number(first.id !== second.id)));
+  const shown = remaining.slice(0, 25);
+  const hasMore = remaining.length > shown.length;
+  return { memories: shown, hasMore, nextCursor: hasMore ? (shown.at(-1)?.id ?? null) : null };
 }
 
 function memoryRecallResult(
-  result: AgentMemorySearchResult | AgentMemoryListPage,
+  result: MemoryRecallPage,
   redact: (value: string) => string,
 ): { response: OpenBotToolResponse; count: number } {
   while (
@@ -800,9 +927,4 @@ function addChanges(
 ): void {
   if (added.length === 0) return;
   changes.set(agentId, [...(changes.get(agentId) ?? []), ...added]);
-}
-
-function reviewSite(site: string | null | undefined): { site?: string } {
-  const normalized = site ? normalizeMemorySite(site) : null;
-  return normalized ? { site: normalized } : {};
 }

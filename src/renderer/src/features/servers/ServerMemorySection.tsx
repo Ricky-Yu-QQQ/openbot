@@ -1,4 +1,5 @@
 import type { TeamCurrentCapability } from "@openbot/contracts/team-protocol/current";
+import { SCOPED_AGENT_MEMORIES_CAPABILITY } from "@openbot/contracts/team-protocol/scoped-agent-memories-v1";
 import { ItemGroup, SettingsSection } from "@openbot/ui";
 import { useText } from "@openbot/ui/text";
 import type { JSX } from "@solidjs/web";
@@ -7,7 +8,7 @@ import { ServerBrowsingMemorySetting } from "./ServerBrowsingMemorySetting";
 import { ServerMemoryLimitSetting } from "./ServerMemoryLimitSetting";
 import { ServerMemoryReviewSetting } from "./ServerMemoryReviewSetting";
 import { ServerSkillLearningSetting } from "./ServerSkillLearningSetting";
-import { serverCanAdminister } from "./server-capabilities";
+import { serverCanAdminister, serverSupportsCapability } from "./server-capabilities";
 import type { ServerSettingsSectionHost } from "./server-settings-section";
 
 interface ServerMemorySection {
@@ -48,6 +49,7 @@ export function createServerMemorySection(host: ServerSettingsSectionHost): Serv
                   <ServerMemoryReviewSetting
                     {...options()}
                     serverId={props.server.id}
+                    dreamReview={serverSupportsCapability(props.server, SCOPED_AGENT_MEMORIES_CAPABILITY)}
                     disabled={Boolean(busy())}
                     menuMount={host.menuMount()}
                     run={run}

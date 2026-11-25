@@ -650,6 +650,18 @@ export const messages = {
   "mobile.agent.home.sort.unreadFirst": "Non lues en tête des dossiers",
   "mobile.agent.route.appearance": "Apparence",
   "mobile.agent.route.cropPhoto": "Déplacer et redimensionner",
+  "mobile.agent.info.memory.scope.private": "Privée",
+  "mobile.agent.info.memory.scope.user": "Partagée",
+  "mobile.agent.info.memory.scope.project": "Projet",
+  "mobile.agent.info.memory.scope.userHelp": "Tous les agents de ce serveur peuvent utiliser ces mémoires.",
+  "mobile.agent.info.memory.scope.projectHelp": "Les agents liés à ce dossier peuvent utiliser ces mémoires.",
+  "mobile.agent.info.memory.scope.folder": "Dossier du projet",
+  "mobile.agent.info.memory.scope.noProjects":
+    "Associez un dossier dans les paramètres de cet agent pour enregistrer des mémoires de projet.",
+  "mobile.agent.info.memory.scope.readOnly": "Enregistrée par un autre agent",
+  "mobile.agent.info.memory.scope.removeHelp":
+    "Cette mémoire sera supprimée pour tous les agents qui peuvent l’utiliser.",
+  "mobile.agent.info.memory.scope.unavailable": "Les mémoires partagées sont indisponibles pour cet agent.",
   "mobile.agent.info.memory.inclusion.label": "Utilisation du souvenir",
   "mobile.agent.info.memory.inclusion.essential": "Toujours inclus",
   "mobile.agent.info.memory.inclusion.searchable": "Rechercher au besoin",

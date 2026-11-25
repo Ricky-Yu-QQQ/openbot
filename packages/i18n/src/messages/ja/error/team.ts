@@ -134,6 +134,7 @@ export const messages = {
   "error.team.agentFoldersUnsupported": "この接続はエージェントのフォルダーに対応していません。",
   "error.team.channelFoldersUnsupported": "この接続はチャンネルのフォルダーに対応していません。",
   "error.team.folderUnavailable": "このフォルダーはホストのコンピューターで使用できません。",
+  "error.team.scopedMemoryInvalid": "共有メモリの入力内容を確認してから、もう一度お試しください。",
   "error.team.memoryReviewUnsupported": "この接続はメモリーの見直しに対応していません。",
   "error.team.skillLearningUnsupported": "この接続はスキル学習に対応していません。",
   "error.team.browsingMemoryUnsupported": "この接続は閲覧からの学習に対応していません。",

@@ -129,6 +129,7 @@ export const messages = {
   "error.team.agentFoldersUnsupported": "当前连接不支持助手的文件夹。",
   "error.team.channelFoldersUnsupported": "当前连接不支持频道的文件夹。",
   "error.team.folderUnavailable": "此文件夹在主机电脑上不可用。",
+  "error.team.scopedMemoryInvalid": "请检查共享记忆的内容后重试。",
   "error.team.memoryReviewUnsupported": "当前连接不支持记忆整理。",
   "error.team.skillLearningUnsupported": "此连接不支持技能学习。",
   "error.team.browsingMemoryUnsupported": "此连接不支持从浏览中学习。",

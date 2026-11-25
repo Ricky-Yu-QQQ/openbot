@@ -445,6 +445,8 @@ export const messages = {
   "server.settings.memoryLimitDescription": "Nombre de souvenirs que chaque agent de ce serveur peut conserver.",
   "server.settings.memoryLimitLoadFailed": "Impossible de charger la limite de souvenirs de ce serveur.",
   "server.settings.memoryReview": "Revue des souvenirs",
+  "server.settings.dreamReviewDescription":
+    "Après une pause, les agents recherchent les faits durables dans les conversations récentes. Le nombre de tours règle la fréquence de révision des compétences pendant la conversation. Le réglage Désactivé arrête les deux révisions en arrière-plan.",
   "server.settings.memoryReviewDescription":
     "À quelle fréquence les agents de ce serveur enregistrent en arrière-plan les faits durables de leurs discussions.",
   "server.settings.memoryReviewOff": "Désactivée",

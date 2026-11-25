@@ -569,6 +569,8 @@ export const messages = {
   "mobile.server.settings.mediaApprovalAsk": "Demander quand des crédits sont nécessaires",
   "mobile.server.settings.mediaApprovalAskSaveFailed": "Impossible de modifier les demandes de crédits. Réessayez.",
   "mobile.server.settings.memoryReview": "Revue des souvenirs",
+  "mobile.server.settings.dreamReviewDescription":
+    "Après une pause, les agents recherchent les faits durables dans les conversations récentes. Le nombre de tours règle la fréquence de révision des compétences pendant la conversation. Le réglage Désactivé arrête les deux révisions en arrière-plan.",
   "mobile.server.settings.memoryReviewDescription":
     "À quelle fréquence les agents de ce serveur enregistrent en arrière-plan les faits durables de leurs discussions.",
   "mobile.server.settings.memoryReviewOff": "Désactivée",

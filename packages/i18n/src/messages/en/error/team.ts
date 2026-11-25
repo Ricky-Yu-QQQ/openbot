@@ -140,6 +140,7 @@ export const messages = defineMessages("error.team", {
   "error.team.agentFoldersUnsupported": "The agent folders are not supported by this connection.",
   "error.team.channelFoldersUnsupported": "The channel folders are not supported by this connection.",
   "error.team.folderUnavailable": "This folder is not available on the host computer.",
+  "error.team.scopedMemoryInvalid": "Check the shared memory fields and try again.",
   "error.team.memoryReviewUnsupported": "The memory review is not supported by this connection.",
   "error.team.skillLearningUnsupported": "Skill learning is not supported by this connection.",
   "error.team.browsingMemoryUnsupported": "Learning from browsing is not supported by this connection.",

@@ -275,6 +275,12 @@ export class RoutineScheduler implements RoutineDueSource {
     return run === null ? this.workflowRunSource(deliveryId) !== null : quietRoutineRun(run);
   }
 
+  quietWaitDelivery(deliveryId: string): boolean {
+    return (
+      this.continuesWait(deliveryId) || (this.quietRunForDelivery(deliveryId) && this.wokenWaits(deliveryId).length > 0)
+    );
+  }
+
   retriesAfterRestart(deliveryId: string): boolean {
     const run = this.#routines.runForDelivery(deliveryId);
     if (

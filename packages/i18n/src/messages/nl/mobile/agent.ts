@@ -637,6 +637,18 @@ export const messages = {
   "mobile.agent.home.sort.unreadFirst": "Ongelezen eerst in mappen",
   "mobile.agent.route.appearance": "Uiterlijk",
   "mobile.agent.route.cropPhoto": "Verplaats en schaal",
+  "mobile.agent.info.memory.scope.private": "Privé",
+  "mobile.agent.info.memory.scope.user": "Gedeeld",
+  "mobile.agent.info.memory.scope.project": "Project",
+  "mobile.agent.info.memory.scope.userHelp": "Alle agents op deze server kunnen deze herinneringen gebruiken.",
+  "mobile.agent.info.memory.scope.projectHelp": "Agents met deze gekoppelde map kunnen deze herinneringen gebruiken.",
+  "mobile.agent.info.memory.scope.folder": "Projectmap",
+  "mobile.agent.info.memory.scope.noProjects":
+    "Koppel een map in de instellingen van deze agent om projectherinneringen op te slaan.",
+  "mobile.agent.info.memory.scope.readOnly": "Opgeslagen door een andere agent",
+  "mobile.agent.info.memory.scope.removeHelp":
+    "Hiermee verwijder je de herinnering voor elke agent die deze kan gebruiken.",
+  "mobile.agent.info.memory.scope.unavailable": "Gedeelde herinneringen zijn niet beschikbaar voor deze agent.",
   "mobile.agent.info.memory.inclusion.label": "Geheugengebruik",
   "mobile.agent.info.memory.inclusion.essential": "Altijd meegenomen",
   "mobile.agent.info.memory.inclusion.searchable": "Zoeken als nodig",

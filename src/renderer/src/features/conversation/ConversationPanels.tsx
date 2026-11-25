@@ -3,6 +3,7 @@ import { AGENT_MEMORY_LIMIT_CAPABILITY } from "@openbot/contracts/team-protocol/
 import { AGENT_NOTIFICATION_LEVELS_CAPABILITY } from "@openbot/contracts/team-protocol/agent-notification-levels-v1";
 import { BROWSER_PROFILES_CAPABILITY } from "@openbot/contracts/team-protocol/browser-profiles-v1";
 import { ROUTINE_RUN_COMMAND_CAPABILITY } from "@openbot/contracts/team-protocol/routine-run-command-v1";
+import { SCOPED_AGENT_MEMORIES_CAPABILITY } from "@openbot/contracts/team-protocol/scoped-agent-memories-v1";
 import { WORKSPACE_DIRECTORY_CAPABILITY } from "@openbot/contracts/team-protocol/workspace-directory-v1";
 import { classifyFailure } from "@openbot/telemetry";
 import { PanelResizer } from "@openbot/ui/components/PanelResizer";
@@ -844,6 +845,10 @@ export function ConversationPanels(panelProps: { onOpenUsage?: ((trigger: HTMLBu
               defaultBusyMessageMode={props.defaultBusyMessageMode}
               agentDefaults={localAgentDefaults()}
               memoryLimit={agentMemoryLimit()}
+              scopedMemoriesEditable={
+                props.canManageAgent === true &&
+                serverSupportsCapability(props.server, SCOPED_AGENT_MEMORIES_CAPABILITY)
+              }
               agents={props.agents}
               onStartNewChat={props.onClearAgentContext}
               onDeleteHistory={props.onDeleteAgentHistory}

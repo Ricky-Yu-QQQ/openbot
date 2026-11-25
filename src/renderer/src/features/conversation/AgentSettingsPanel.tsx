@@ -47,7 +47,7 @@ import { AgentRoutinesSettings, type DetailLeaveGuard, type RoutineSelectionRequ
 import { AgentSkillsModal, type AgentSkillsMode, type SkillDetail } from "./AgentSkillsModal";
 import { conversationPort, type SharedTableCalls } from "./conversation-port";
 import type { AgentNotificationLevelCalls, ConversationRuntime } from "./conversation-runtime";
-import { type AgentMemoriesApi, agentMemoriesPort, type MemoriesPort } from "./memories-port";
+import { type AgentMemoriesApi, agentMemoriesPort, type MemoriesPort, scopedMemoriesPort } from "./memories-port";
 import type { EventRoutinesApi } from "./routine-webhooks-api";
 import {
   type AgentRoutinesApi,
@@ -76,6 +76,7 @@ interface AgentSettingsPanelProps
   localHost?: boolean;
   sessionSettingsEditable?: boolean;
   memoryLimit?: number | undefined;
+  scopedMemoriesEditable?: boolean;
   adminCalls?: ConversationRuntime["admin"] | undefined;
   onPublish?: (() => void) | undefined;
   onOpenUsage?: ((trigger: HTMLButtonElement) => void) | undefined;
@@ -212,6 +213,11 @@ export default function AgentSettingsPanel(props: AgentSettingsPanelProps) {
   };
   const memoriesPort = createMemo(() =>
     agentMemoriesPort(props.agent.id, props.agent.name, props.memoryLimit ?? null, props.memoriesApi),
+  );
+  const scopedMemories = createMemo(() =>
+    props.scopedMemoriesEditable && (!props.remoteClient || props.memoriesApi)
+      ? scopedMemoriesPort(props.agent.id, props.skillsServerId, props.memoriesApi)
+      : undefined,
   );
   const memoriesShown = () => !props.remoteClient || props.memoriesApi !== undefined;
   const routinesShown = () => !props.remoteClient || props.routines !== undefined;
@@ -692,6 +698,7 @@ export default function AgentSettingsPanel(props: AgentSettingsPanelProps) {
       </Show>
       <AgentMemoriesSettings
         port={memoriesPort()}
+        scoped={scopedMemories()}
         open={draft.memories.open}
         onBack={() =>
           setDraft((state) => {

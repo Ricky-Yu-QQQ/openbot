@@ -135,6 +135,7 @@ export const messages = {
   "error.team.agentFoldersUnsupported": "To połączenie nie obsługuje folderów agentów.",
   "error.team.channelFoldersUnsupported": "To połączenie nie obsługuje folderów kanałów.",
   "error.team.folderUnavailable": "Ten folder nie jest dostępny na komputerze hosta.",
+  "error.team.scopedMemoryInvalid": "Sprawdź pola wspólnego wpisu i spróbuj ponownie.",
   "error.team.memoryReviewUnsupported": "To połączenie nie obsługuje przeglądu wspomnień.",
   "error.team.skillLearningUnsupported": "To połączenie nie obsługuje uczenia się umiejętności.",
   "error.team.browsingMemoryUnsupported": "To połączenie nie obsługuje nauki z przeglądania.",

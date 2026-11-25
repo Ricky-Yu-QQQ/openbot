@@ -2,7 +2,6 @@ import { randomUUID } from "node:crypto";
 import {
   type AgentModelOption,
   type AgentSummary,
-  agentMemoryEnabled,
   type ConversationMessage,
   isContextResetMarker,
   SKILL_SUGGESTION_NAME_CHARACTERS,
@@ -16,19 +15,15 @@ import { createOpenBotLogger } from "@openbot/logging";
 import { Deferred, Effect, Exit, Fiber, Schema, Scope } from "effect";
 import type { AgentClient } from "../agent-client";
 import { extractJsonObject } from "../structured-output";
-import type { UserBrowsingLog, UserBrowsingStep } from "../user-browsing-log";
-import type { AgentMemories } from "./agent-memories";
 import { backgroundModel, withBackgroundEffort } from "./background-model";
-import { memoryChangesMessage } from "./memory-changes-message";
 import { conversationKey, type MemoryReviewCursors } from "./memory-review-cursors";
 import {
   acceptedSuggestion,
-  MemoryReviewResult,
-  memoryReviewPrompt,
   type ReviewSkill,
   type SkillReviewInput,
   SkillReviewResult,
   type SkillReviewSuggestion,
+  skillReviewPrompt,
 } from "./memory-review-prompt";
 import type { ProfileClients } from "./profile-clients";
 import { type GenerationObserver, GenerationUsageLimitError, generateTextWithoutTools } from "./profile-generation";
@@ -55,7 +50,6 @@ class MemoryReviewFailed extends Schema.TaggedError<MemoryReviewFailed>()("Memor
 }) {}
 
 export interface MemoryReviewOptions {
-  memories: AgentMemories;
   profileClients: ProfileClients;
   listAgents(): AgentSummary[];
   models(agent: AgentSummary): Effect.Effect<readonly AgentModelOption[], ProviderOperationFailed>;
@@ -73,7 +67,6 @@ export interface MemoryReviewOptions {
   idleMs?: number;
   interval?(): number;
   cursors?: MemoryReviewCursors;
-  browsing?: Pick<UserBrowsingLog, "pending" | "reviewed" | "forgetAgent">;
 }
 
 interface ReviewedConversation {
@@ -104,21 +97,12 @@ export class MemoryReview {
     agentId: string,
     threadId: string | null,
     counts: boolean,
-    memoryCommitted: boolean,
+    _memoryCommitted: boolean,
   ) {
     const conversation = yield* this.#conversation(agentId, threadId);
     yield* this.#stopIdle(conversation);
     this.#flush(conversation);
-    if (counts && memoryCommitted) {
-      conversation.turns = 0;
-      if (this.#learnsSkills()) return;
-      const messages = yield* Effect.try(() => this.#options.chat(agentId, threadId)).pipe(
-        Effect.orElseSucceed(() => []),
-      );
-      this.#moveCursor(conversation, messages);
-      yield* this.#saveCursor(conversation).pipe(Effect.forkIn(this.#scope));
-      return;
-    }
+    if (!this.#skillLearningOn()) return;
     if (counts) conversation.turns += 1;
     if (conversation.turns >= this.#interval()) yield* this.#start(conversation);
     yield* this.#startWaiting();
@@ -167,7 +151,6 @@ export class MemoryReview {
     const running = this.#running;
     if (running?.agentId === agentId) yield* Fiber.interrupt(running.fiber);
     yield* this.#options.cursors?.forgetAgent(agentId) ?? Effect.void;
-    yield* this.#options.browsing?.forgetAgent(agentId) ?? Effect.void;
   }).bind(this);
 
   readonly saveSuggestion = Effect.fn("MemoryReview.saveSuggestion")(function* (
@@ -246,10 +229,6 @@ export class MemoryReview {
     return !this.#off();
   }
 
-  #learnsSkills(): boolean {
-    return this.#options.skills !== undefined && (this.#options.skillLearning?.() ?? "ask") !== "off";
-  }
-
   #off(): boolean {
     return this.#interval() <= 0;
   }
@@ -298,7 +277,13 @@ export class MemoryReview {
     this: MemoryReview,
     conversation: ReviewedConversation,
   ) {
-    if (conversation.turns < MEMORY_REVIEW_IDLE_TURNS || this.#off() || this.#options.stopping()) return;
+    if (
+      conversation.turns < MEMORY_REVIEW_IDLE_TURNS ||
+      this.#off() ||
+      !this.#skillLearningOn() ||
+      this.#options.stopping()
+    )
+      return;
     conversation.idle = yield* Effect.sleep(this.#options.idleMs ?? MEMORY_REVIEW_IDLE_MS).pipe(
       Effect.andThen(
         Effect.suspend(() => {
@@ -317,7 +302,7 @@ export class MemoryReview {
     this: MemoryReview,
     conversation: ReviewedConversation,
   ): Effect.fn.Return<void> {
-    if (this.#off() || this.#options.stopping()) return;
+    if (this.#off() || !this.#skillLearningOn() || this.#options.stopping()) return;
     if (this.#running || !this.#options.profileClients.hasSpare()) {
       conversation.waiting = true;
       return;
@@ -327,7 +312,7 @@ export class MemoryReview {
       Effect.catch((failure) =>
         Effect.sync(() => {
           if (failure.cause instanceof GenerationUsageLimitError) return;
-          logger.warn("Could not review the agent's memories.", { error: failure.cause });
+          logger.warn("Could not review the chat for skills.", { error: failure.cause });
         }).pipe(Effect.andThen(this.#saveCursor(conversation))),
       ),
       Effect.ensuring(
@@ -364,8 +349,6 @@ export class MemoryReview {
       if (!excerpt.some((message) => message.author === "user")) return yield* this.#saveCursor(conversation);
       const agent = options.listAgents().find((candidate) => candidate.id === agentId);
       if (!agent || options.stopping()) return;
-      const memoryEnabled = agentMemoryEnabled(agent);
-      if (!memoryEnabled && !this.#skillLearningOn()) return yield* this.#saveCursor(conversation);
       const model = backgroundModel(agent, yield* options.models(agent));
       if (options.stopping()) return;
       if (!model) return yield* this.#saveCursor(conversation);
@@ -375,25 +358,16 @@ export class MemoryReview {
         conversation.waiting = true;
         return;
       }
-      const base = yield* Effect.try(() => options.memories.reviewBase(agentId));
-      const redacted = base.memories.map((entry) => ({
-        ...entry,
-        memory: { ...entry.memory, text: options.redact(entry.memory.text) },
-      }));
-      const hidden = new Set(
-        redacted
-          .filter((entry, index) => entry.memory.text !== base.memories[index]?.memory.text)
-          .map((entry) => entry.memory.id),
-      );
       const skillInput = yield* this.#skillInput(agentId, messages);
-      if (!memoryEnabled && !skillInput) return yield* this.#saveCursor(conversation);
-      const browsing = options.browsing && memoryEnabled ? yield* options.browsing.pending(agentId) : [];
-      const prompt = memoryReviewPrompt(
-        agent,
-        { ...base, memories: memoryEnabled ? redacted : [] },
+      if (!skillInput) return yield* this.#saveCursor(conversation);
+      const prompt = skillReviewPrompt(
+        {
+          name: options.redact(agent.name),
+          title: options.redact(agent.title),
+          description: options.redact(agent.description),
+        },
         excerpt.map((message) => redactedMessage(message, options.redact)),
-        skillInput ?? undefined,
-        browsing.map((step) => redactedStep(step, options.redact)),
+        skillInput,
       );
       const client = yield* Effect.try(() => options.createProfileClient(agent));
       const answer = yield* options.profileClients.run(client, (cancelled) =>
@@ -406,46 +380,29 @@ export class MemoryReview {
         ),
       );
       const json = yield* Effect.try(() => extractJsonObject(answer));
-      const result = yield* Schema.decodeUnknownEffect(MemoryReviewResult)(json);
-      const lastStep = browsing.at(-1);
-      if (lastStep) yield* options.browsing?.reviewed(agentId, lastStep.at) ?? Effect.void;
-      const operations = memoryEnabled
-        ? result.operations.filter((operation) => operation.type === "add" || !hidden.has(operation.memoryId))
-        : [];
-      const suggestion = skillInput
-        ? yield* Schema.decodeUnknownEffect(SkillReviewResult)(json).pipe(
-            Effect.map(({ skill }) => acceptedSuggestion(skill, skillInput.skills, skillInput.canCreate)),
-            Effect.map((accepted) =>
-              accepted?.action === "update" &&
-              excerpt.some(
-                (message) =>
-                  !isReviewTurn(message.turnId) && skillConversationEvent(message)?.skillId === accepted.skillId,
-              )
-                ? null
-                : accepted,
-            ),
-            Effect.orElseSucceed(() => null),
+      const suggestion = yield* Schema.decodeUnknownEffect(SkillReviewResult)(json).pipe(
+        Effect.map(({ skill }) => acceptedSuggestion(skill, skillInput.skills, skillInput.canCreate)),
+        Effect.map((accepted) =>
+          accepted?.action === "update" &&
+          excerpt.some(
+            (message) => !isReviewTurn(message.turnId) && skillConversationEvent(message)?.skillId === accepted.skillId,
           )
-        : null;
+            ? null
+            : accepted,
+        ),
+        Effect.orElseSucceed(() => null),
+      );
       if (options.stopping()) return;
-      if (operations.length === 0 && !suggestion) return yield* this.#saveCursor(conversation);
+      if (!suggestion) return yield* this.#saveCursor(conversation);
       if (!options.listAgents().some((candidate) => candidate.id === agentId)) return;
       const turnId = `${REVIEW_TURN_PREFIX}${randomUUID()}`;
-      const changes =
-        operations.length === 0
-          ? []
-          : yield* Effect.try(() => options.memories.applyReview(agentId, base, operations, turnId));
       yield* this.#saveCursor(conversation);
-      const learned =
-        suggestion && skillInput?.automatic
-          ? yield* this.#learn(agent, model, suggestion, excerpt, turnId, false)
-          : null;
-      const lines = [
-        memoryChangesMessage(turnId, changes, options.redact),
-        learned ?? (suggestion && skillSuggestionMessage(turnId, suggestion, options.redact)),
-      ].filter((line): line is ConversationMessage => line !== null);
-      if (options.turnActive(agentId, threadId)) conversation.heldLines.push(...lines);
-      else for (const line of lines) yield* Effect.try(() => options.appendSystemMessage(agentId, threadId, line));
+      const learned = skillInput.automatic
+        ? yield* this.#learn(agent, model, suggestion, excerpt, turnId, false)
+        : null;
+      const line = learned ?? skillSuggestionMessage(turnId, suggestion, options.redact);
+      if (options.turnActive(agentId, threadId)) conversation.heldLines.push(line);
+      else yield* Effect.try(() => options.appendSystemMessage(agentId, threadId, line));
     },
     Effect.mapError((failure) => new MemoryReviewFailed({ cause: failure })),
   ).bind(this);
@@ -476,7 +433,7 @@ export class MemoryReview {
       ),
       Effect.catchCause((cause) =>
         Effect.sync(() => {
-          logger.warn("Could not list the agent's skills for its memory review.", { error: cause });
+          logger.warn("Could not list the agent's skills for review.", { error: cause });
           return null;
         }),
       ),
@@ -564,7 +521,7 @@ export class MemoryReview {
     }).pipe(
       Effect.catchCause((cause) =>
         Effect.sync(() => {
-          logger.warn("Could not save the skill that the memory review found. The user can still agree in the chat.", {
+          logger.warn("Could not save the skill that the review found. The user can still agree in the chat.", {
             error: cause,
           });
           return null;
@@ -586,19 +543,10 @@ export class MemoryReview {
       try {
         this.#options.appendSystemMessage(conversation.agentId, conversation.threadId, line);
       } catch (error) {
-        logger.warn("Could not show the memory review's changes.", { error });
+        logger.warn("Could not show the skill review's changes.", { error });
       }
     }
   }
-}
-
-function redactedStep(step: UserBrowsingStep, redact: (text: string) => string): UserBrowsingStep {
-  return {
-    ...step,
-    path: redact(step.path),
-    ...(step.title === undefined ? {} : { title: redact(step.title) }),
-    ...(step.name === undefined ? {} : { name: redact(step.name) }),
-  };
 }
 
 function redactedMessage(message: ConversationMessage, redact: (text: string) => string): ConversationMessage {

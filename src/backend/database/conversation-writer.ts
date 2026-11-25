@@ -531,6 +531,7 @@ export class ConversationWriter {
         );
         const deletedAt = new Date().toISOString();
         for (const messageId of deletedMessageIds) recordDeletedThreadMessage(db, input.threadId, messageId, deletedAt);
+        if (deletedMessageIds.length > 0) deleteDreamEvidence(db, input.agentId, input.threadId);
         for (const messageId of removedMessageIds) {
           deleteAttachments.run(`${input.threadId}:${messageId}`);
           deleteMessage.run(input.threadId, messageId);
@@ -628,6 +629,7 @@ export class ConversationWriter {
         if (!threadOwner || requiredStringColumn(threadOwner, "agent_id") !== input.agentId)
           throw new Error(`Unknown agent for conversation changes: ${input.agentId}`);
         recordDeletedThreadHistory(db, input.threadId, new Date().toISOString());
+        deleteDreamEvidence(db, input.agentId, input.threadId);
         deleteThreadAttachments(db, input.threadId);
         db.prepare("DELETE FROM projection_thread_messages WHERE thread_id = ?").run(input.threadId);
         db.prepare("DELETE FROM projection_thread_summaries WHERE thread_id = ?").run(input.threadId);
@@ -1076,6 +1078,15 @@ function replacedUpdate(
     const nextKeys = new Set(Object.entries(next).flatMap(([key, value]) => (value === undefined ? [] : [key])));
     return Object.keys(message).every((key) => nextKeys.has(key));
   });
+}
+
+function deleteDreamEvidence(db: DatabaseSync, agentId: string, threadId: string): void {
+  db.prepare(
+    `DELETE FROM agent_memory_dream_evidence WHERE agent_id = ? AND
+       (thread_id = ? OR (thread_id IS NULL AND EXISTS (
+         SELECT 1 FROM projection_agents WHERE agent_id = ? AND thread_id = ?
+       )))`,
+  ).run(agentId, threadId, agentId, threadId);
 }
 
 function pruneConversationSnapshots(db: DatabaseSync, threadId: string, retainedSequence: number): void {

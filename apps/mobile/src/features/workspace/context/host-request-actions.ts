@@ -187,6 +187,7 @@ import { TEAM_QUEUE_EDIT_CAPABILITY } from "@openbot/contracts/team-protocol/que
 import { ROUTINE_RECOVERY_CAPABILITY } from "@openbot/contracts/team-protocol/routine-recovery-v1";
 import { ROUTINE_RESULTS_CAPABILITY } from "@openbot/contracts/team-protocol/routine-results-v1";
 import { ROUTINES_ONCE_CAPABILITY } from "@openbot/contracts/team-protocol/routines-once-v1";
+import { SCOPED_AGENT_MEMORIES_CAPABILITY } from "@openbot/contracts/team-protocol/scoped-agent-memories-v1";
 import { SERVER_AUDIT_CAPABILITY } from "@openbot/contracts/team-protocol/server-audit-v1";
 import { SHARED_TABLES_CAPABILITY } from "@openbot/contracts/team-protocol/shared-tables-v1";
 import {
@@ -238,6 +239,12 @@ import {
   requireReleasedScheduleOn,
   updateAgentRoutineOnce,
 } from "@openbot/team-client/routines-once";
+import {
+  createScopedMemory,
+  deleteScopedMemory,
+  readScopedMemories,
+  updateScopedMemory,
+} from "@openbot/team-client/scoped-agent-memories";
 import {
   addAgentFolder,
   addChannelFolder,
@@ -464,6 +471,10 @@ type HostRequestActions = Pick<
   | "loadAgentMemories"
   | "loadAgentMemorySelection"
   | "setAgentMemoryInclusion"
+  | "loadScopedMemories"
+  | "createScopedMemory"
+  | "updateScopedMemory"
+  | "deleteScopedMemory"
   | "loadAgentRoutines"
   | "loadOnceAgentRoutines"
   | "loadRoutineCalendar"
@@ -734,6 +745,7 @@ export async function writeHostAgentColor(
 export function createHostRequestChecks(capabilities: ServerCapabilities): HostRequestChecks {
   const has = (serverId: string, capability: string) => hasCapability(capabilities, serverId, capability);
   return {
+    supportsScopedMemories: (serverId) => has(serverId, SCOPED_AGENT_MEMORIES_CAPABILITY),
     canSearchFiles: (serverId) => has(serverId, CONVERSATION_FILE_SEARCH_CAPABILITY),
     canUseTasks: (serverId) => has(serverId, AGENT_TASKS_CAPABILITY),
     canRunQueuedMessageAsTask: (serverId) =>
@@ -1366,6 +1378,10 @@ export function createHostRequestActions({
     },
     loadAgentMemories: (agentId, serverId) =>
       runTeamRequest(readAgentMemories(memoryRequest(serverId), agentId, has(serverId, AGENT_MEMORIES_CAPABILITY))),
+    loadScopedMemories: (agentId, serverId) => runTeamRequest(readScopedMemories(memoryRequest(serverId), agentId)),
+    createScopedMemory: (input, serverId) => runTeamRequest(createScopedMemory(memoryRequest(serverId), input)),
+    updateScopedMemory: (input, serverId) => runTeamRequest(updateScopedMemory(memoryRequest(serverId), input)),
+    deleteScopedMemory: (input, serverId) => runTeamRequest(deleteScopedMemory(memoryRequest(serverId), input)),
     loadAgentRoutines: (agentId, serverId) =>
       request(
         "GET",

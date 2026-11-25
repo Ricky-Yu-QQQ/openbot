@@ -522,6 +522,8 @@ export const messages = {
   "mobile.server.settings.mediaApprovalAsk": "需要积分时询问",
   "mobile.server.settings.mediaApprovalAskSaveFailed": "无法更改积分请求设置，请重试。",
   "mobile.server.settings.memoryReview": "记忆整理",
+  "mobile.server.settings.dreamReviewDescription":
+    "智能体会在对话暂停后回顾最近的聊天，整理长期有效的信息。轮次设置决定聊天期间检查可复用技能的间隔。关闭后会停用这两项后台回顾。",
   "mobile.server.settings.memoryReviewDescription": "该服务器上的助手在后台从聊天中保存长期事实的频率。",
   "mobile.server.settings.memoryReviewOff": "关闭",
   "mobile.server.settings.memoryReviewTurns": { other: "每 {count} 轮" },

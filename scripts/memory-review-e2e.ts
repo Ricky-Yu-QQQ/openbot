@@ -11,6 +11,7 @@ import {
   type SkillLearningMode,
 } from "@openbot/contracts/ipc";
 import { Effect } from "effect";
+import type { MemoryReviewOperation } from "../src/backend/agent/memory-dream-prompt";
 import type { LearnedSkillDraft, SkillLearner } from "../src/backend/agent/skill-learning";
 import type { LocalSkillTools } from "../src/backend/agent/skill-tools";
 import type { AgentBrowserHost } from "../src/backend/agent/turn-lifecycle";
@@ -22,11 +23,15 @@ const home = join(root, "home");
 const fakeCodex = join(root, "codex");
 const fakeLog = join(root, "codex.jsonl");
 const controlPath = join(root, "control.json");
-const REVIEW_MARKER = "You keep the long-term memory of the agent";
+const dreamPath = join(root, "dream.json");
+const REVIEW_MARKER = "You review completed chats for reusable skills.";
+const PROPOSAL_MARKER = "<<OPENBOT_MEMORY_DREAM_PROPOSAL>>";
+const VERIFICATION_MARKER = "<<OPENBOT_MEMORY_DREAM_VERIFICATION>>";
 const WRITER_MARKER = "You keep the skills of the agent";
 const writerPath = join(root, "writer.json");
 const SECRET = "sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789";
 const IDLE_MS = 1_500;
+const DREAM_DEBOUNCE_MS = 750;
 const LOCAL_SKILL_ID = "local-skill-00000000-0000-4000-8000-000000000001";
 const REVIEW_SKILLS = [
   { skillId: LOCAL_SKILL_ID, name: "Release notes", description: "How the user wants release notes." },
@@ -60,11 +65,13 @@ if (process.argv.includes("--version")) {
 }
 const LOG = ${JSON.stringify(fakeLog)};
 const CONTROL = ${JSON.stringify(controlPath)};
+const DREAM = ${JSON.stringify(dreamPath)};
 const config = { config: { mcp_servers: {} }, layers: [{ name: { type: "user", file: "/fake/.codex/config.toml", profile: null }, version: "1", config: { mcp_servers: {} } }] };
 let buffer = "";
 let threads = 0;
 let turns = 0;
 const waiting = new Map();
+const sessionSettings = new Map();
 process.stdout.on("error", (error) => {
   if (error.code === "EPIPE") process.exit(0);
   throw error;
@@ -97,7 +104,12 @@ const answer = (message) => {
     case "plugin/list": return write({ id: message.id, result: { marketplaces: [] } });
     case "config/read": return write({ id: message.id, result: config });
     case "config/batchWrite": return write({ id: message.id, result: {} });
-    case "thread/start": return write({ id: message.id, result: { thread: { id: "thread-" + process.pid + "-" + (++threads), turns: [] } } });
+    case "thread/name/set": return write({ id: message.id, result: {} });
+    case "thread/start": {
+      const threadId = "thread-" + process.pid + "-" + (++threads);
+      sessionSettings.set(threadId, params);
+      return write({ id: message.id, result: { thread: { id: threadId, turns: [] } } });
+    }
     case "thread/resume": return write({ id: message.id, result: { thread: { id: params.threadId, turns: [] } } });
     case "thread/unsubscribe": return write({ id: message.id, result: { status: "Unsubscribed" } });
     case "thread/turns/list":
@@ -109,6 +121,32 @@ const answer = (message) => {
       write({ id: message.id, result: { turn: { id: turnId, status: "inProgress", items: [] } } });
       write({ method: "turn/started", params: { threadId: params.threadId, turn: { id: turnId } } });
       const turn = { threadId: params.threadId, turnId, calls: [] };
+      const proposal = text.startsWith(${JSON.stringify(PROPOSAL_MARKER)});
+      const verification = text.startsWith(${JSON.stringify(VERIFICATION_MARKER)});
+      if (proposal || verification) {
+        const dream = JSON.parse(fs.readFileSync(DREAM, "utf8"));
+        const input = JSON.parse(text.split("<dream_input>\\n")[1].split("\\n</dream_input>")[0]);
+        const settings = sessionSettings.get(params.threadId);
+        log({
+          method: proposal ? "proposal" : "verification",
+          text,
+          model: params.model,
+          threadId: params.threadId,
+          ephemeral: settings.ephemeral,
+          tools: settings.dynamicTools,
+        });
+        const matches = !dream.match || JSON.stringify(input).includes(dream.match);
+        const operations = matches ? dream.operations.map((operation) => ({
+          ...operation,
+          sourceEvidenceIds: (operation.sourceEvidenceIds || ["$latest"]).map((id) =>
+            id === "$latest" ? (input.newEvidence.at(-1)?.id || "missing-turn") :
+            id === "$browser" ? (input.browsingEvidence[0]?.id || "missing-browser-step") : id),
+        })) : [];
+        const output = proposal
+          ? (matches && dream.invalidOutput ? dream.invalidOutput : JSON.stringify({operations}))
+          : JSON.stringify(dream.verification);
+        return setTimeout(() => finish(turn, output), (proposal ? dream.proposalDelayMs : dream.verificationDelayMs) || 5);
+      }
       if (text.includes(${JSON.stringify(WRITER_MARKER)})) {
         log({ method: "writer", text, model: params.model });
         return setTimeout(() => finish(turn, JSON.parse(fs.readFileSync(${JSON.stringify(writerPath)}, "utf8")).answer), 5);
@@ -244,7 +282,17 @@ async function waitFor<T>(label: string, read: () => T | null | undefined | fals
   }
 }
 
-function logged(method: string): { text: string; model: string; result: unknown }[] {
+interface ProviderLogEntry {
+  method: string;
+  text: string;
+  model: string;
+  result: unknown;
+  threadId?: string;
+  ephemeral?: boolean;
+  tools?: unknown[];
+}
+
+function logged(method: string): ProviderLogEntry[] {
   let text = "";
   try {
     text = readFileSync(fakeLog, "utf8");
@@ -255,7 +303,7 @@ function logged(method: string): { text: string; model: string; result: unknown 
     .split("\n")
     .slice(0, -1)
     .filter(Boolean)
-    .map((line): { method: string; text: string; model: string; result: unknown } => JSON.parse(line))
+    .map((line): ProviderLogEntry => JSON.parse(line))
     .filter((entry) => entry.method === method);
 }
 
@@ -278,12 +326,47 @@ function control(answer: unknown, delayMs = 5) {
   );
 }
 
+interface DreamFixture {
+  operations?: (MemoryReviewOperation & { sourceEvidenceIds?: string[] })[];
+  verification?: { approved: boolean; extra?: boolean };
+  match?: string;
+  invalidOutput?: string;
+  proposalDelayMs?: number;
+  verificationDelayMs?: number;
+}
+
+function dream(fixture: DreamFixture = {}) {
+  writeFileSync(dreamPath, JSON.stringify({ operations: [], verification: { approved: true }, ...fixture }));
+}
+
+interface DreamInput {
+  newEvidence: { id: string; occurredAt: number; user: string; assistant: string }[];
+  currentMemories: { id: string; text: string; explicit: boolean; site?: string }[];
+  browsingEvidence: { id: string; site: string }[];
+  allowClock: boolean;
+}
+
+function dreamInput(entry: ProviderLogEntry): DreamInput {
+  const json = entry.text.split("<dream_input>\n")[1]?.split("\n</dream_input>")[0];
+  assert.ok(json, "The dream has context.");
+  return JSON.parse(json);
+}
+
+function proposals(phrase: string) {
+  return logged("proposal").filter((entry) => entry.text.includes(phrase));
+}
+
+function verifications(phrase: string) {
+  return logged("verification").filter((entry) => entry.text.includes(phrase));
+}
+
 async function check(name: string, run: () => Promise<unknown>) {
   const detail = await run();
   report.checks.push({ name, passed: true, detail });
 }
 
 await writeFile(fakeCodex, FAKE_CODEX, { mode: 0o755 });
+dream();
 control({ operations: [] });
 writer("Not JSON.");
 let reviewInterval = 20;
@@ -305,6 +388,8 @@ function open() {
     preferredProvider: "codex",
     memoryReviewIdleMs: IDLE_MS,
     memoryReviewInterval: () => reviewInterval,
+    memoryDreamDebounceMs: DREAM_DEBOUNCE_MS,
+    memoryDreamRetryDelayMs: 20,
     reviewSkills: () => Effect.succeed(REVIEW_SKILLS),
     reviewSkillsFull: () => Effect.succeed(skillsFull),
     localSkillTools: () => LOCAL_SKILL_TOOLS,
@@ -333,7 +418,7 @@ async function createAgent(name: string, model?: string) {
     service.createAgent({
       name,
       description: "Checks the background memory review.",
-      avatarSeed: name.toLowerCase(),
+      avatarSeed: name.toLowerCase().replace(/[^a-z0-9]+/gu, "-"),
       avatarHue: null,
       ...(model ? { provider: "codex" as const, model } : {}),
       initialMessage: "Hello.",
@@ -386,7 +471,7 @@ function memoryLines(agentId: string, sideThreadId?: string) {
     .readConversation(agentId, threadId)
     .messages.filter(
       (message) =>
-        message.itemType === CONVERSATION_MEMORY_CHANGES_ITEM_TYPE && message.turnId?.startsWith("memory-review-"),
+        message.itemType === CONVERSATION_MEMORY_CHANGES_ITEM_TYPE && message.turnId?.startsWith("memory-dream-"),
     );
 }
 
@@ -410,6 +495,14 @@ function turnPrompt(text: string) {
   return logged("turn").find((entry) => entry.text.includes(text))?.text ?? "";
 }
 
+function pendingEvidence(agentId: string): number {
+  return Number(
+    database.connection
+      .prepare("SELECT COUNT(*) AS count FROM agent_memory_dream_evidence WHERE agent_id = ?")
+      .get(agentId)?.count,
+  );
+}
+
 function errorsFor(agentId: string, since: number) {
   return events.slice(since).filter((event) => event.type === "error" && event.agentId === agentId);
 }
@@ -420,196 +513,291 @@ const pause = () => new Promise((done) => setTimeout(done, IDLE_MS + 500));
 try {
   await runCauseEffect(service.initialize());
 
-  const first = await createAgent("Counter");
-  await check("nineteen turns start no review, the twentieth does", async () => {
-    const since = events.length;
-    await send(first.id, `My deploy token is ${SECRET}, but do not keep it.`);
-    await chat(first.id, 17, "Counter");
-    await settle();
-    assert.equal(reviews().length, 0, "Nineteen turns start no review.");
-    control({ operations: [{ type: "add", text: "The user prefers green tea.", inclusion: "essential" }] });
-    await send(first.id, "I always drink green tea.");
-    await reviewed(1);
-    await waitFor("the added memory", () =>
-      service.listMemories(first.id).find((memory) => memory.text === "The user prefers green tea."),
-    );
-    await waitFor("the memory-changes line", () => memoryLines(first.id).length > 0);
-    const shown = memoryLines(first.id);
-    assert.equal(shown.length, 1, "One line shows the review's changes.");
-    assert.equal(shown[0]?.memoryChanges?.[0]?.action, "saved");
-    assert.equal(errorsFor(first.id, since).length, 0, "No error shows.");
-    return { line: shown[0]?.id };
-  });
-
-  await check("the review prompt has no secret", async () => {
-    const prompt = reviews()[0] ?? "";
-    assert.ok(prompt.includes("I always drink green tea."), "The prompt has the chat.");
-    assert.ok(prompt.includes("My deploy token is"), "The prompt has the message with the secret.");
-    assert.ok(!prompt.includes(SECRET), "The secret is redacted.");
-    return { characters: prompt.length };
-  });
-
-  await check("a review shows the related searchable memories within its budget", async () => {
-    control({ operations: [] });
-    const filler = " Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed eiusmod tempor.".repeat(5);
-    service.createMemory({ agentId: first.id, text: `The user's favourite island is Zanzibar.${filler}` });
-    for (let index = 1; index <= 40; index += 1)
-      service.createMemory({ agentId: first.id, text: `Unrelated fact ${index}.${filler}` });
-    await send(first.id, "Tell me about Zanzibar.");
-    await runCauseEffect(service.clearAgentContext(first.id));
-    await reviewed(2);
-    const prompt = reviews()[1] ?? "";
-    const notShown = Number(/"notShown":\s*(\d+)/.exec(prompt)?.[1]);
-    assert.ok(notShown > 0, "Some searchable memories are not shown.");
-    assert.ok(prompt.includes("favourite island is Zanzibar"), "The related memory is shown.");
-    assert.ok(prompt.includes("The user prefers green tea."), "The essential memory is shown.");
-    return { memories: service.listMemories(first.id).length, notShown, characters: prompt.length };
-  });
-
-  const second = await createAgent("Keeper");
-  let own = "";
-  let manual = "";
-  let chosen = "";
-  await check("a memory that the agent saves itself starts the count again", async () => {
-    await chat(second.id, 17, "Keeper");
-    await send(second.id, `Save it. ${calls({ tool: "remember", arguments: { text: "The user works in Berlin." } })}`);
-    await send(second.id, `Save this too. ${calls({ tool: "remember", arguments: { text: "The user likes jazz." } })}`);
-    const memories = service.listMemories(second.id);
-    own = memories.find((memory) => memory.text === "The user works in Berlin.")?.id ?? "";
-    chosen = memories.find((memory) => memory.text === "The user likes jazz.")?.id ?? "";
-    assert.ok(own && chosen, "The agent saved both memories.");
-    manual = service.createMemory({ agentId: second.id, text: "The user's cat is called Miso." }).id;
-    const selection = service.getMemorySelection(second.id).selections.find((entry) => entry.memoryId === chosen);
-    assert.ok(selection);
-    service.setMemoryInclusion({
-      agentId: second.id,
-      changes: [{ memoryId: chosen, inclusion: "essential", expectedRevision: selection.revision }],
+  skillLearningMode = "off";
+  const first = await createAgent("Dreamer");
+  await check("after the quiet window, the two sessions use the same twelve bounded exchanges", async () => {
+    const fact = "The user prefers green tea.";
+    dream({
+      match: "Batch 13 confirmed",
+      operations: [{ type: "add", text: fact, inclusion: "essential" }],
     });
-    control({
-      operations: [
-        { type: "update", memoryId: own, text: "The user works in Munich." },
-        { type: "update", memoryId: chosen, text: "The user likes rock." },
-        { type: "forget", memoryId: manual },
-      ],
-    });
-    await chat(second.id, 18, "Keeper after");
-    await send(second.id, "I moved to Munich.");
-    await settle();
-    assert.equal(reviews().length, 2, "The agent's own saves reset the count.");
-    return { own, manual, chosen };
+    await send(first.id, "Batch 1 is too old.");
+    await send(first.id, `Batch 2 protects my key ${SECRET}.`);
+    for (let index = 3; index < 13; index += 1) await send(first.id, `Batch ${index}.`);
+    await send(first.id, `Batch 13 confirmed ${"x".repeat(9_000)} I always drink green tea.`);
+    assert.equal(proposals("Batch 13 confirmed").length, 0, "The quiet window has not ended.");
+    await waitFor("a proposal", () => proposals("Batch 13 confirmed")[0]);
+    const proposal = proposals("Batch 13 confirmed")[0];
+    assert.ok(proposal);
+    const input = dreamInput(proposal);
+    assert.equal(input.newEvidence.length, 12);
+    assert.match(input.newEvidence[0]?.user ?? "", /^Batch 2/u);
+    assert.match(input.newEvidence.at(-1)?.user ?? "", /middle omitted.*green tea\./su);
+    assert.equal(input.newEvidence.at(-1)?.assistant, "Done.");
+    assert.ok(!proposal.text.includes(SECRET), "The proposal has no secret.");
+    assert.ok(input.newEvidence.every(({ id }) => /^[0-9a-f-]{36}$/u.test(id)));
+    await waitFor("an independent verification", () => verifications("Batch 13 confirmed")[0]);
+    const verification = verifications("Batch 13 confirmed")[0];
+    assert.ok(verification);
+    assert.notEqual(proposal.threadId, verification.threadId);
+    assert.equal(proposal.ephemeral, true);
+    assert.equal(verification.ephemeral, true);
+    assert.deepEqual(proposal.tools, []);
+    assert.deepEqual(verification.tools, []);
+    assert.deepEqual(dreamInput(verification).newEvidence, input.newEvidence);
+    await waitFor("one committed change card", () => memoryLines(first.id)[0]);
+    assert.equal(service.listMemories(first.id).find((entry) => entry.text === fact)?.origin, "automatic");
+    assert.equal(memoryLines(first.id).length, 1);
+    assert.equal(reviews().length, 0, "Skill learning is off.");
+    return { evidenceCount: input.newEvidence.length };
   });
 
-  await check("a pause after new turns starts a review of the agent's own memories", async () => {
-    await reviewed(3);
-    await waitFor("the updated memory", () =>
-      service
-        .listMemories(second.id)
-        .find((memory) => memory.id === own && memory.text === "The user works in Munich."),
-    );
-    const memories = service.listMemories(second.id);
-    assert.equal(
-      memories.find((memory) => memory.id === chosen)?.text,
-      "The user likes jazz.",
-      "The user's choice stays.",
-    );
-    assert.equal(
-      memories.find((memory) => memory.id === manual)?.text,
-      "The user's cat is called Miso.",
-      "The user's memory stays.",
-    );
-    return { memories: memories.map((memory) => memory.text) };
+  await check("bad JSON, unknown evidence and rejected approval retry without writing", async () => {
+    const before = service.listMemories(first.id).length;
+    const add = {
+      type: "add",
+      text: "A fact never accepted.",
+      inclusion: "searchable",
+    } satisfies MemoryReviewOperation;
+    const cases: { phrase: string; fixture: DreamFixture; verifies: number }[] = [
+      { phrase: "Malformed dream proposal.", fixture: { invalidOutput: "No JSON." }, verifies: 0 },
+      {
+        phrase: "Invented dream evidence.",
+        fixture: { operations: [{ ...add, sourceEvidenceIds: ["invented"] }] },
+        verifies: 0,
+      },
+      {
+        phrase: "Verifier refuses the batch.",
+        fixture: { operations: [add], verification: { approved: false } },
+        verifies: 3,
+      },
+      {
+        phrase: "Verifier returns an extra field.",
+        fixture: { operations: [add], verification: { approved: true, extra: true } },
+        verifies: 3,
+      },
+    ];
+    for (const { phrase, fixture, verifies } of cases) {
+      dream({ match: phrase, ...fixture });
+      await send(first.id, phrase);
+      await waitFor("three attempts", () => proposals(phrase).length === 3);
+      await waitFor("the batch to be consumed", () => pendingEvidence(first.id) === 0);
+      assert.equal(verifications(phrase).length, verifies);
+      assert.equal(service.listMemories(first.id).length, before);
+    }
+    assert.equal(memoryLines(first.id).length, 1, "The rejected batches have no card.");
+    dream();
+    return { cases: cases.length };
   });
 
-  await check("clearing the chat starts a review of the chat it ended", async () => {
-    control({ operations: [{ type: "add", text: "The user plans a trip to Oslo.", inclusion: "searchable" }] });
-    await send(second.id, "Next month I fly to Oslo.");
-    await pause();
-    assert.equal(reviews().length, 3, "A pause after one turn starts no review.");
-    await runCauseEffect(service.clearAgentContext(second.id));
-    await reviewed(4);
-    assert.ok(reviews()[3]?.includes("Next month I fly to Oslo."), "The review reads the ended chat.");
-    assert.ok(
-      !reviews()[3]?.includes("I moved to Munich."),
-      "The review does not read the chat that the last one read.",
-    );
-    await waitFor("the memory from the cleared chat", () =>
-      service.listMemories(second.id).some((memory) => memory.text === "The user plans a trip to Oslo."),
-    );
-    return { reviews: reviews().length };
-  });
-
-  const third = await createAgent("Tasks");
-  await check("closing a side thread starts a review of that thread", async () => {
-    await send(third.id, "Main chat only.");
-    control({ operations: [{ type: "add", text: "The user keeps notes in Obsidian.", inclusion: "searchable" }] });
-    const task = await startTask(third.id, "I keep my notes in Obsidian.");
-    await send(third.id, "Sort them by date.", task.id);
-    await settle();
-    assert.equal(reviews().length, 4, "Two side-thread turns start no review.");
-    await runCauseEffect(service.closeTask({ agentId: third.id, taskId: task.id }));
-    await reviewed(5);
-    const prompt = reviews()[4] ?? "";
-    assert.ok(prompt.includes("Sort them by date."), "The review reads the side thread.");
-    assert.ok(!prompt.includes("Main chat only."), "The review does not read the agent's own chat.");
-    await waitFor("the line in the side thread", () => memoryLines(third.id, task.threadId).length > 0);
-    assert.equal(memoryLines(third.id).length, 0, "The agent's own chat shows no line.");
-    return { taskId: task.id };
-  });
-
-  await check("an answer that is not JSON changes nothing, and the next review works", async () => {
-    const since = events.length;
-    const before = service.listMemories(third.id).length;
-    control("I think the user likes cats.");
-    const failed = await startTask(third.id, "Cats are fine.");
-    await runCauseEffect(service.closeTask({ agentId: third.id, taskId: failed.id }));
-    await reviewed(6);
-    await settle();
-    assert.equal(service.listMemories(third.id).length, before, "Nothing changed.");
-    assert.equal(memoryLines(third.id, failed.threadId).length, 0, "No line shows.");
-    assert.equal(errorsFor(third.id, since).length, 0, "No error shows.");
-    control({ operations: [{ type: "add", text: "The user has two dogs.", inclusion: "searchable" }] });
-    const next = await startTask(third.id, "I have two dogs.");
-    await runCauseEffect(service.closeTask({ agentId: third.id, taskId: next.id }));
-    await reviewed(7);
-    await waitFor("the next review's memory", () =>
-      service.listMemories(third.id).some((memory) => memory.text === "The user has two dogs."),
-    );
-    return { reviews: reviews().length };
-  });
-
-  await check("a clear during another review starts its review when that one ends", async () => {
-    await send(third.id, "I bake bread on Sundays.");
-    control(
-      { operations: [{ type: "add", text: "The user bakes bread on Sundays.", inclusion: "searchable" }] },
-      1_500,
-    );
-    const task = await startTask(third.id, "I like rye.");
-    await runCauseEffect(service.closeTask({ agentId: third.id, taskId: task.id }));
-    await waitFor("the side thread's review", () => reviews().length >= 8);
-    await runCauseEffect(service.clearAgentContext(third.id));
-    await reviewed(9);
-    assert.ok(reviews()[8]?.includes("I bake bread on Sundays."), "The waiting review reads the ended chat.");
-    assert.ok(!reviews()[8]?.includes("I like rye."), "The waiting review does not read the side thread.");
-    await waitFor("the memory", () =>
-      service.listMemories(third.id).some((memory) => memory.text === "The user bakes bread on Sundays."),
-    );
-    return { reviews: reviews().length };
-  });
-
-  await check("a review runs on the provider's default model when that costs less", async () => {
-    control({ operations: [] });
+  await check("an empty proposal skips review and the smaller priced model is used", async () => {
+    dream();
     const large = await createAgent("Large", "gpt-6-astra");
-    await send(large.id, "I use a large model.");
-    await runCauseEffect(service.clearAgentContext(large.id));
-    await reviewed(10);
+    await send(large.id, "Dream on a cheaper model.");
     const unpriced = await createAgent("Unpriced", "gpt-6-unpriced");
-    await send(unpriced.id, "My model has no known price.");
-    await runCauseEffect(service.clearAgentContext(unpriced.id));
-    await reviewed(11);
-    const models = logged("review").map((entry) => entry.model);
-    assert.equal(models[0], "gpt-6-luna", "An agent on the default model is reviewed on it.");
-    assert.deepEqual(models.slice(9), ["gpt-6-luna", "gpt-6-unpriced"]);
-    return { models: models.slice(9) };
+    await send(unpriced.id, "Dream on an unpriced model.");
+    const a = await waitFor("the large agent's proposal", () => proposals("Dream on a cheaper model.")[0]);
+    const b = await waitFor("the unpriced agent's proposal", () => proposals("Dream on an unpriced model.")[0]);
+    await waitFor(
+      "both empty batches to be consumed",
+      () => pendingEvidence(large.id) + pendingEvidence(unpriced.id) === 0,
+    );
+    assert.deepEqual([a.model, b.model], ["gpt-6-luna", "gpt-6-unpriced"]);
+    assert.equal(verifications("Dream on a cheaper model.").length, 0);
+    assert.equal(verifications("Dream on an unpriced model.").length, 0);
+    return { models: [a.model, b.model] };
+  });
+
+  await check("a protected target rejects the whole batch and a forgotten fact cannot return", async () => {
+    const manual = service.createMemory({ agentId: first.id, text: "My cat is called Miso." });
+    const explicitText = "The user's dog is named Rex.";
+    await send(first.id, `Save my dog’s name. ${calls({ tool: "remember", arguments: { text: explicitText } })}`);
+    const explicit = service.listMemories(first.id).find((entry) => entry.text === explicitText);
+    assert.ok(explicit);
+    const add = {
+      type: "add",
+      text: "The user hikes weekly.",
+      inclusion: "searchable",
+    } satisfies MemoryReviewOperation;
+    const protectedCases = [
+      { phrase: "Attempt to remove a direct memory.", target: explicit.id },
+      { phrase: "Attempt to remove a manual memory.", target: manual.id },
+    ];
+    for (const { phrase, target } of protectedCases) {
+      dream({
+        match: phrase,
+        operations: [add, { type: "forget", memoryId: target }],
+      });
+      await send(first.id, phrase);
+      await waitFor(
+        "the protected batch to finish",
+        () => proposals(phrase).length === 3 && pendingEvidence(first.id) === 0,
+      );
+      const latest = proposals(phrase).at(-1);
+      assert.ok(latest);
+      assert.equal(dreamInput(latest).currentMemories.find((entry) => entry.id === target)?.explicit, true);
+      assert.equal(verifications(phrase).length, 0);
+      assert.ok(!service.listMemories(first.id).some((entry) => entry.text === add.text));
+      assert.ok(service.listMemories(first.id).some((entry) => entry.id === target));
+    }
+    const tea = service.listMemories(first.id).find((entry) => entry.text === "The user prefers green tea.");
+    assert.ok(tea);
+    service.deleteMemory({ agentId: first.id, memoryId: tea.id });
+    const phrase = "Talk about a tea memory that was deleted.";
+    dream({
+      match: phrase,
+      operations: [{ type: "add", text: "THE USER   PREFERS GREEN TEA.", inclusion: "essential" }],
+    });
+    await send(first.id, phrase);
+    await waitFor(
+      "the tombstoned proposal to finish",
+      () => verifications(phrase).length === 1 && pendingEvidence(first.id) === 0,
+    );
+    assert.ok(!service.listMemories(first.id).some((entry) => /green\s+tea/iu.test(entry.text)));
+    assert.equal(memoryLines(first.id).length, 1);
+    dream();
+    return { protected: protectedCases.length };
+  });
+
+  await check("a concurrent edit retries against the new snapshot with the same evidence", async () => {
+    const phrase = "This exchange will race a manual edit.";
+    const fact = "The user enjoys rowing.";
+    dream({
+      match: phrase,
+      verificationDelayMs: 450,
+      operations: [{ type: "add", text: fact, inclusion: "searchable" }],
+    });
+    await send(first.id, phrase);
+    const verification = await waitFor("the first verification", () => verifications(phrase)[0]);
+    service.createMemory({ agentId: first.id, text: "The user added a private note during verification." });
+    const second = await waitFor("a proposal against the fresh snapshot", () => proposals(phrase)[1]);
+    assert.deepEqual(dreamInput(second).newEvidence, dreamInput(verification).newEvidence);
+    assert.ok(second.text.includes("The user added a private note during verification."));
+    await waitFor("the fact after the retry", () =>
+      service.listMemories(first.id).find((entry) => entry.text === fact),
+    );
+    assert.equal(service.listMemories(first.id).filter((entry) => entry.text === fact).length, 1);
+    await waitFor("the second change card", () => memoryLines(first.id).length === 2);
+    dream();
+    return { retries: proposals(phrase).length };
+  });
+
+  await check("closed side threads keep evidence and show changes in that thread", async () => {
+    const agent = await createAgent("Tasks");
+    const phrase = "I keep project notes in Obsidian.";
+    const fact = "The user keeps project notes in Obsidian.";
+    dream({
+      match: phrase,
+      operations: [{ type: "add", text: fact, inclusion: "searchable" }],
+    });
+    const task = await startTask(agent.id, phrase);
+    await runCauseEffect(service.closeTask({ agentId: agent.id, taskId: task.id }));
+    await waitFor("the side thread memory card", () => memoryLines(agent.id, task.threadId).length === 1);
+    assert.equal(memoryLines(agent.id).length, 0);
+    assert.ok(service.listMemories(agent.id).some((entry) => entry.text === fact));
+    dream();
+    return { thread: task.threadId };
+  });
+
+  await check("deleting a side thread or agent during verification cancels its writes", async () => {
+    const agent = await createAgent("Delete evidence");
+    const phrase = "Remember this from a deleted side thread.";
+    const fact = "The user's side-thread secret was forgotten.";
+    dream({
+      match: phrase,
+      verificationDelayMs: 500,
+      operations: [{ type: "add", text: fact, inclusion: "searchable" }],
+    });
+    const task = await startTask(agent.id, phrase);
+    await waitFor("side-thread verification", () => verifications(phrase)[0]);
+    await runCauseEffect(service.deleteTask({ agentId: agent.id, taskId: task.id }));
+    await waitFor("the side evidence to be deleted", () => pendingEvidence(agent.id) === 0);
+    const deleting = await createAgent("Delete agent");
+    const otherPhrase = "Remember this from a deleted agent.";
+    dream({
+      match: otherPhrase,
+      verificationDelayMs: 500,
+      operations: [{ type: "add", text: fact, inclusion: "searchable" }],
+    });
+    const since = events.length;
+    await send(deleting.id, otherPhrase);
+    await waitFor("agent verification", () => verifications(otherPhrase)[0]);
+    await runCauseEffect(service.deleteAgent(deleting.id));
+    assert.equal(pendingEvidence(deleting.id), 0);
+    assert.ok(!service.listMemories(agent.id).some((entry) => entry.text === fact));
+    assert.equal(errorsFor(deleting.id, since).length, 0);
+    dream();
+    return { deletedAgent: deleting.id };
+  });
+
+  await check("a stop preserves pending evidence for one review after restart", async () => {
+    const agent = await createAgent("Durable");
+    const phrase = "This exchange is durable across a stop.";
+    const fact = "The user uses Fedora for testing.";
+    const fixture: DreamFixture = { match: phrase, operations: [{ type: "add", text: fact, inclusion: "searchable" }] };
+    dream({ ...fixture, verificationDelayMs: 5_000 });
+    await send(agent.id, phrase);
+    const before = await waitFor("the pending verification", () => verifications(phrase)[0]);
+    await restart(() => dream(fixture));
+    const after = await waitFor("the second proposal", () => proposals(phrase)[1]);
+    assert.deepEqual(dreamInput(after).newEvidence, dreamInput(before).newEvidence);
+    await waitFor("the commit after restart", () => memoryLines(agent.id).length === 1);
+    assert.equal(service.listMemories(agent.id).filter((entry) => entry.text === fact).length, 1);
+    assert.equal(pendingEvidence(agent.id), 0);
+    dream();
+    return { stableIds: dreamInput(after).newEvidence.length };
+  });
+
+  await check("a temporal-only review may update a dated fact without a chat card", async () => {
+    const agent = await createAgent("Clock");
+    const phrase = "I have a rehearsal planned for January 2.";
+    const fact = "The user planned a rehearsal for 2000-01-02.";
+    const replaced = "A rehearsal was planned for 2000-01-02. It is unknown whether it happened.";
+    dream({
+      match: phrase,
+      operations: [{ type: "add", text: fact, inclusion: "searchable" }],
+    });
+    await send(agent.id, phrase);
+    const original = await waitFor("the original dated fact", () =>
+      service.listMemories(agent.id).find((entry) => entry.text === fact),
+    );
+    await waitFor("the original card", () => memoryLines(agent.id).length === 1);
+    database.connection
+      .prepare("UPDATE agent_memory_dream_state SET next_refresh_at = 0 WHERE agent_id = ?")
+      .run(agent.id);
+    await restart(() =>
+      dream({
+        match: fact,
+        operations: [{ type: "update", memoryId: original.id, text: replaced, sourceEvidenceIds: ["clock"] }],
+      }),
+    );
+    const temporal = await waitFor("a clock-only proposal", () =>
+      proposals(fact).find((entry) => dreamInput(entry).allowClock),
+    );
+    assert.deepEqual(dreamInput(temporal).newEvidence, []);
+    await waitFor("the temporal change", () => service.listMemories(agent.id).find((entry) => entry.text === replaced));
+    assert.equal(memoryLines(agent.id).length, 1);
+    dream();
+    return { temporal: true };
+  });
+
+  await check("the server switch stops background memory and skill review", async () => {
+    reviewInterval = 0;
+    skillLearningMode = "ask";
+    const off = await createAgent("Quiet");
+    const phrase = "Switch off avoids a dream.";
+    dream({ match: phrase, operations: [{ type: "add", text: "Never saved.", inclusion: "searchable" }] });
+    const before = logged("proposal").length;
+    await send(off.id, phrase);
+    await pause();
+    await runCauseEffect(service.clearAgentContext(off.id));
+    assert.equal(proposals(phrase).length, 0);
+    assert.equal(pendingEvidence(off.id), 0);
+    assert.equal(service.listMemories(off.id).length, 0);
+    assert.equal(suggestionLines(off.id).length, 0);
+    reviewInterval = 20;
+    dream();
+    return { proposals: before };
   });
 
   await check("memory search finds another form of a word", async () => {
@@ -619,109 +807,21 @@ try {
     await send(searcher.id, `Find it. ${calls({ tool: "search_memories", arguments: { query: "closing day" } })}`);
     const result = JSON.stringify(logged("toolResult").at(-1)?.result ?? null);
     assert.ok(result.includes(fact), "The search finds the memory.");
-    assert.equal(reviews().length, 11, "No review started.");
     return { result: result.slice(0, 200) };
   });
 
-  await check("with the setting off, no turn, side thread, clear or pause starts a review", async () => {
-    reviewInterval = 0;
-    control({ operations: [{ type: "add", text: "Never saved while off.", inclusion: "searchable" }] });
-    const quiet = await createAgent("Quiet");
-    await chat(quiet.id, 20, "Off");
-    const task = await startTask(quiet.id, "Off in a side thread.");
-    await send(quiet.id, "Off again.", task.id);
-    await send(quiet.id, "Off once more.", task.id);
-    await runCauseEffect(service.closeTask({ agentId: quiet.id, taskId: task.id }));
-    await send(quiet.id, "Off before the clear.");
-    await send(quiet.id, "Off before the clear, two.");
-    await send(quiet.id, "Off before the clear, three.");
-    await pause();
-    await runCauseEffect(service.clearAgentContext(quiet.id));
+  await check("skill learning keeps its configured turn count", async () => {
+    const before = reviews().length;
+    const counter = await createAgent("Counter");
+    await chat(counter.id, 18, "Counter");
     await settle();
-    assert.equal(reviews().length, 11, "No review started.");
-    assert.equal(service.listMemories(quiet.id).length, 0, "Nothing changed.");
-    assert.equal(memoryLines(quiet.id).length, 0, "No line shows.");
-    reviewInterval = 20;
-    return { reviews: reviews().length };
-  });
-
-  await check("deleting a side thread during a slow review applies nothing", async () => {
-    const since = events.length;
-    control({ operations: [{ type: "add", text: "Never saved from a thread.", inclusion: "searchable" }] }, 3_000);
-    const task = await startTask(third.id, "I like figs.");
-    await runCauseEffect(service.closeTask({ agentId: third.id, taskId: task.id }));
-    await reviewed(12);
-    await runCauseEffect(service.deleteTask({ agentId: third.id, taskId: task.id }));
-    await new Promise((done) => setTimeout(done, 3_500));
-    assert.ok(
-      !service.listMemories(third.id).some((memory) => memory.text === "Never saved from a thread."),
-      "Nothing changed.",
-    );
-    assert.equal(errorsFor(third.id, since).length, 0, "No error shows.");
-    return { deleted: task.id };
-  });
-
-  await check("deleting the agent during a slow review applies nothing", async () => {
-    const fourth = await createAgent("Deleted");
-    const since = events.length;
-    control({ operations: [{ type: "add", text: "Never saved.", inclusion: "searchable" }] }, 3_000);
-    await send(fourth.id, "Remember that I like plums.");
-    await runCauseEffect(service.clearAgentContext(fourth.id));
-    await reviewed(13);
-    await runCauseEffect(service.deleteAgent(fourth.id));
-    await new Promise((done) => setTimeout(done, 3_500));
-    assert.ok(!store.list().some((agent) => agent.id === fourth.id), "The agent is gone.");
-    assert.equal(errorsFor(fourth.id, since).length, 0, "No error shows.");
-    return { deleted: fourth.id };
-  });
-
-  await check("a review does not forget a memory it sees redacted, or add the text of a saved one", async () => {
-    const guarded = await createAgent("Guarded");
-    const secretText = `The user's key is ${SECRET}.`;
-    await send(guarded.id, `Save it. ${calls({ tool: "remember", arguments: { text: secretText } })}`);
-    const hidden = service.listMemories(guarded.id).find((memory) => memory.text.includes(SECRET))?.id;
-    assert.ok(hidden, "The agent saved the memory.");
-    const manualText = "The user's dog is called Rex.";
-    const written = service.createMemory({ agentId: guarded.id, text: manualText }).id;
-    const inclusion = () =>
-      service.getMemorySelection(guarded.id).selections.find((entry) => entry.memoryId === written)?.inclusion;
-    const before = inclusion();
-    assert.notEqual(before, "essential", "The user's memory is not essential.");
-    control({
-      operations: [
-        { type: "forget", memoryId: hidden },
-        { type: "add", text: manualText, inclusion: "essential" },
-      ],
-    });
-    await send(guarded.id, "My dog is called Rex.");
-    await runCauseEffect(service.clearAgentContext(guarded.id));
-    await reviewed(14);
-    await settle();
-    assert.ok(!reviews()[13]?.includes(SECRET), "The review prompt has no secret.");
-    const memories = service.listMemories(guarded.id);
-    assert.ok(
-      memories.some((memory) => memory.id === hidden),
-      "The memory that the review saw redacted stays.",
-    );
-    assert.equal(memories.filter((memory) => memory.text === manualText).length, 1, "No copy was added.");
-    assert.equal(inclusion(), before, "The user's choice stays.");
-    return { memories: memories.length, inclusion: before };
-  });
-
-  await check("stopping the service during a slow review applies nothing", async () => {
-    const since = events.length;
-    const before = service.listMemories(third.id).length;
-    control({ operations: [{ type: "add", text: "Never saved either.", inclusion: "searchable" }] }, 3_000);
-    await send(third.id, "Remember that I like pears.");
-    await runCauseEffect(service.clearAgentContext(third.id));
-    await reviewed(15);
-    const started = Date.now();
-    await runCauseEffect(service.stop());
-    const stopMs = Date.now() - started;
-    await new Promise((done) => setTimeout(done, 3_500));
-    assert.equal(service.listMemories(third.id).length, before, "Nothing changed.");
-    assert.equal(errorsFor(third.id, since).length, 0, "No error shows.");
-    return { stopMs };
+    assert.equal(reviews().length, before);
+    await send(counter.id, "Counter twentieth turn.");
+    await reviewed(before + 1);
+    const prompt = reviews().at(-1) ?? "";
+    assert.ok(prompt.includes("Counter twentieth turn."));
+    assert.ok(!prompt.includes("<memories>"));
+    return { review: before + 1 };
   });
 
   await check("after a restart, a review reads only the messages after its saved cursor", async () => {
@@ -804,7 +904,7 @@ try {
     return { agreedCharacters: agreed.length };
   });
 
-  await check("a suggestion that does not fit is dropped, and the memory changes apply", async () => {
+  await check("invalid skill suggestions and memory operations in the skill response are ignored", async () => {
     const answers = [
       {
         text: "The user deploys on Fridays.",
@@ -856,9 +956,7 @@ try {
       control({ operations: [{ type: "add", text: answer.text, inclusion: "searchable" }], skill: answer.skill });
       await chat(learner.id, 3, `Learner ${answer.text}`);
       await reviewed(count + 1);
-      await waitFor(`the memory "${answer.text}"`, () =>
-        service.listMemories(learner.id).find((memory) => memory.text === answer.text),
-      );
+      assert.ok(!service.listMemories(learner.id).some((memory) => memory.text === answer.text));
     }
     await settle();
     assert.equal(suggestionLines(learner.id).length, 1, "No other question shows.");
@@ -876,9 +974,6 @@ try {
     });
     await chat(learner.id, 3, "Learner full");
     await reviewed(count + 1);
-    await waitFor("the memory of the full agent", () =>
-      service.listMemories(learner.id).find((memory) => memory.text === text),
-    );
     skillsFull = false;
     await settle();
     assert.equal(suggestionLines(learner.id).length, before, "No question to save a new skill shows.");
@@ -1262,31 +1357,21 @@ try {
     },
   );
 
-  await check("off: a review does not look for skills", async () => {
+  await check("disabling skill learning leaves evidence-based memory review active", async () => {
     skillLearningMode = "off";
-    const quiet = await createAgent("Quiet");
+    const quiet = await createAgent("Quiet skill learner");
     const count = reviews().length;
     const writes = writers().length;
-    control({
-      operations: [{ type: "add", text: "The user exports invoices on Mondays.", inclusion: "searchable" }],
-      skill: {
-        action: "create",
-        signal: "technique",
-        name: "Invoice export",
-        message: "Should I save the invoice export as a skill?",
-      },
-    });
-    await chat(quiet.id, 2, "Quiet invoice");
-    await reviewed(count + 1);
-    await waitFor("the memory of the review", () =>
-      service.listMemories(quiet.id).find((memory) => memory.text === "The user exports invoices on Mondays."),
-    );
-    await settle();
-    assert.ok(!(reviews().at(-1) ?? "").includes("<earlier_skill_questions>"), "The prompt asks for no skill.");
-    assert.equal(suggestionLines(quiet.id).length, 0, "No question shows.");
-    assert.equal(learnedLines(quiet.id).length, 0, "No skill is saved.");
-    assert.equal(writers().length, writes, "No writer ran.");
-    control({ operations: [] });
+    const phrase = "I export invoices on Mondays.";
+    const fact = "The user exports invoices on Mondays.";
+    dream({ match: phrase, operations: [{ type: "add", text: fact, inclusion: "searchable" }] });
+    await send(quiet.id, phrase);
+    await waitFor("the reviewed memory", () => service.listMemories(quiet.id).find((memory) => memory.text === fact));
+    assert.equal(reviews().length, count, "No skill review ran.");
+    assert.equal(suggestionLines(quiet.id).length, 0);
+    assert.equal(learnedLines(quiet.id).length, 0);
+    assert.equal(writers().length, writes, "No skill writer ran.");
+    dream();
     return { memories: service.listMemories(quiet.id).length };
   });
 
@@ -1308,91 +1393,88 @@ try {
     return { reviews: reviews().length };
   });
 
-  await check("a review adds a site memory, keeps a fact whose site is bad or null, and shows each site", async () => {
-    const browsing = await createAgent("Browsing");
-    const count = reviews().length;
-    control({
+  await check("the memory review preserves site scope", async () => {
+    skillLearningMode = "off";
+    const agent = await createAgent("Browsing");
+    const phrase = "Site memories evidence.";
+    const fact = "The Continue button is below the cookie banner.";
+    dream({
+      match: phrase,
       operations: [
-        {
-          type: "add",
-          text: "Example login: the Continue button is below the cookie banner.",
-          inclusion: "searchable",
-          site: "https://www.Example.com/login",
-        },
+        { type: "add", text: fact, inclusion: "searchable", site: "https://www.Example.com/login" },
         { type: "add", text: "The status page lists outages first.", inclusion: "searchable", site: "not a host" },
         { type: "add", text: "Reports are due on Fridays.", inclusion: "searchable", site: null },
       ],
     });
     await send(
-      browsing.id,
+      agent.id,
       `Log in to example.com. ${calls({ tool: "remember", arguments: { text: "Docs search is in the top bar.", site: "docs.example.org" } })}`,
     );
-    await chat(browsing.id, 3, "Browsing");
-    await reviewed(count + 1);
-    const memories = await waitFor("the memories of the review", () => {
-      const list = service.listMemories(browsing.id);
+    await send(agent.id, phrase);
+    const memories = await waitFor("the site memories", () => {
+      const list = service.listMemories(agent.id);
       return list.length === 4 ? list : null;
     });
     const site = (text: string) => memories.find((memory) => memory.text === text)?.site;
-    assert.equal(site("Example login: the Continue button is below the cookie banner."), "example.com");
-    assert.equal(site("The status page lists outages first."), undefined, "A bad site is dropped, not the fact.");
-    assert.equal(site("Reports are due on Fridays."), undefined, "A null site makes a general memory.");
-    assert.equal(site("Docs search is in the top bar."), "docs.example.org", "The agent's own save keeps its site.");
-    assert.ok((reviews().at(-1) ?? "").includes('"site":"docs.example.org"'), "The review shows the site.");
-    control({ operations: [] });
+    assert.equal(site(fact), "example.com");
+    assert.equal(site("The status page lists outages first."), undefined, "A bad site is omitted.");
+    assert.equal(site("Reports are due on Fridays."), undefined, "A null site gives a general memory.");
+    assert.equal(site("Docs search is in the top bar."), "docs.example.org");
+    const proposal = proposals(phrase)[0];
+    assert.ok(proposal && dreamInput(proposal).currentMemories.some(({ site }) => site === "docs.example.org"));
+    dream();
     return { memories: memories.length };
   });
 
-  await check("a review learns from the user's browsing steps, redacted, and deletes them", async () => {
-    const learner = await createAgent("Learner");
+  await check("browser steps are cited, redacted and consumed", async () => {
+    const agent = await createAgent("Browser evidence");
     browsingNow = Date.now() - USER_BROWSING_RETENTION_MS - 24 * 60 * 60 * 1000;
-    await Effect.runPromise(userBrowsing.record(learner.id, { kind: "page", host: "old.example", path: "/gone" }));
+    await Effect.runPromise(userBrowsing.record(agent.id, { kind: "page", host: "old.example", path: "/gone" }));
     browsingNow = Date.now();
     const steps = [
       { kind: "page", host: "shop.example", path: "/cart", title: "Your cart" },
       { kind: "click", host: "shop.example", path: "/cart", role: "button", name: "Proceed to checkout" },
       { kind: "click", host: "shop.example", path: "/checkout", role: "textbox", name: `Code ${SECRET}` },
     ] as const;
-    for (const step of steps) await Effect.runPromise(userBrowsing.record(learner.id, step));
+    for (const step of steps) await Effect.runPromise(userBrowsing.record(agent.id, step));
     const reloaded = new UserBrowsingLog(browsingFile);
-    const pendingBefore = await Effect.runPromise(reloaded.pending(learner.id));
+    const pendingBefore = await Effect.runPromise(reloaded.pending(agent.id));
     assert.deepEqual(
       pendingBefore.map((step) => step.host),
       ["shop.example", "shop.example", "shop.example"],
-      "The step older than 30 days is deleted.",
     );
-    assert.ok(!readFileSync(browsingFile, "utf8").includes("old.example"), "The file has no old step.");
-    const count = reviews().length;
-    control({
+    assert.ok(!readFileSync(browsingFile, "utf8").includes("old.example"));
+    const phrase = "Record how shop checkout works.";
+    dream({
+      match: phrase,
       operations: [
         {
           type: "add",
           text: "Shop checkout: Proceed to checkout is on the cart page.",
           inclusion: "searchable",
           site: "shop.example",
+          sourceEvidenceIds: ["$browser"],
         },
       ],
     });
-    await chat(learner.id, 3, "Learner");
-    await reviewed(count + 1);
-    const prompt = reviews().at(-1) ?? "";
-    assert.ok(prompt.includes("<user_browsing>"), "The review prompt has the browsing steps.");
-    assert.ok(prompt.includes("Proceed to checkout"), "The prompt has the name of the clicked control.");
-    assert.ok(prompt.includes("/cart"), "The prompt has the path.");
-    assert.ok(!prompt.includes(SECRET), "The secret in a step is redacted.");
-    assert.ok(!prompt.includes("old.example"), "The prompt has no old step.");
+    await send(agent.id, phrase);
+    const prompt = await waitFor("the proposal with browser evidence", () => proposals(phrase)[0]);
+    assert.ok(dreamInput(prompt).browsingEvidence.every((step) => step.site === "shop.example"));
+    assert.ok(prompt.text.includes("Proceed to checkout"));
+    assert.ok(prompt.text.includes("/cart"));
+    assert.ok(!prompt.text.includes(SECRET));
+    assert.ok(!prompt.text.includes("old.example"));
     const memory = await waitFor("the site memory from browsing", () =>
-      service.listMemories(learner.id).find((entry) => entry.site === "shop.example"),
+      service.listMemories(agent.id).find((entry) => entry.site === "shop.example"),
     );
     assert.equal(memory.text, "Shop checkout: Proceed to checkout is on the cart page.");
-    const pendingAfter = await Effect.runPromise(userBrowsing.pending(learner.id));
-    assert.equal(pendingAfter.length, 0, "The review deletes the steps it read.");
-    assert.ok(!readFileSync(browsingFile, "utf8").includes("shop.example"), "The file has no read step.");
-    await chat(learner.id, 3, "Learner again");
-    await reviewed(count + 2);
-    assert.ok(!(reviews().at(-1) ?? "").includes("<user_browsing>"), "The next review has no browsing steps.");
+    await waitFor(
+      "the browser step file to remove cited steps",
+      () => !readFileSync(browsingFile, "utf8").includes("shop.example"),
+    );
+    assert.equal((await Effect.runPromise(userBrowsing.pending(agent.id))).length, 0);
     await Effect.runPromise(userBrowsing.clear());
-    control({ operations: [] });
+    dream();
     return { steps: pendingBefore.length };
   });
 

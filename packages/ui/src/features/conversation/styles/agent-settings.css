@@ -800,6 +800,16 @@
   min-width: 0;
 }
 
+.agent-memories-scopes {
+  display: flex;
+  min-inline-size: 0;
+  flex-wrap: wrap;
+  gap: var(--openbot-space-2);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
 .agent-memories-search-icon {
   position: absolute;
   top: 50%;

@@ -92,6 +92,27 @@ it("rejects a result that does not decode", async () => {
   await expect(api().voice.getModelStatus()).rejects.toThrow("Invalid voice model status.");
 });
 
+it("rejects a scoped memory for a project outside the returned project list", async () => {
+  bridge.invoke.mockResolvedValue({
+    projects: [{ id: "permitted-project", name: "Sample project" }],
+    memories: [
+      {
+        id: "memory-1",
+        scope: "project",
+        projectId: "other-project",
+        text: "Build with Bun.",
+        revision: 1,
+        updatedAt: "2026-11-25T12:00:00.000Z",
+        writable: false,
+      },
+    ],
+  });
+
+  await expect(api().agent.listScopedMemories("agent-1", "remote-1")).rejects.toThrow(
+    "Invalid scoped memory list response.",
+  );
+});
+
 it("decodes an event and stops at unsubscribe", () => {
   const channel = IPC_ENDPOINTS.voice.modelStatus.channel;
   const listener = vi.fn();

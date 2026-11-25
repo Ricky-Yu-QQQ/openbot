@@ -141,6 +141,7 @@ export const messages = {
   "error.team.agentFoldersUnsupported": "Esta conexión no admite las carpetas de los agentes.",
   "error.team.channelFoldersUnsupported": "Esta conexión no admite las carpetas de los canales.",
   "error.team.folderUnavailable": "Esta carpeta no está disponible en el ordenador anfitrión.",
+  "error.team.scopedMemoryInvalid": "Comprueba los campos de la memoria compartida e inténtalo de nuevo.",
   "error.team.memoryReviewUnsupported": "Esta conexión no admite la revisión de recuerdos.",
   "error.team.skillLearningUnsupported": "Esta conexión no admite el aprendizaje de habilidades.",
   "error.team.browsingMemoryUnsupported": "Esta conexión no admite aprender de la navegación.",

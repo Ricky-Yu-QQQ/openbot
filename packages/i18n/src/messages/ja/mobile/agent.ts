@@ -633,6 +633,18 @@ export const messages = {
   "mobile.agent.home.sort.unreadFirst": "フォルダー内で未読を先頭に",
   "mobile.agent.route.appearance": "外観",
   "mobile.agent.route.cropPhoto": "移動と拡大縮小",
+  "mobile.agent.info.memory.scope.private": "プライベート",
+  "mobile.agent.info.memory.scope.user": "ユーザー共有",
+  "mobile.agent.info.memory.scope.project": "プロジェクト",
+  "mobile.agent.info.memory.scope.userHelp": "このサーバーのすべてのエージェントがこれらのメモリを使用できます。",
+  "mobile.agent.info.memory.scope.projectHelp":
+    "このフォルダにリンクされたエージェントがこれらのメモリを使用できます。",
+  "mobile.agent.info.memory.scope.folder": "プロジェクトフォルダ",
+  "mobile.agent.info.memory.scope.noProjects":
+    "プロジェクトのメモリを保存するには、このエージェントの設定でフォルダをリンクしてください。",
+  "mobile.agent.info.memory.scope.readOnly": "別のエージェントが保存",
+  "mobile.agent.info.memory.scope.removeHelp": "このメモリは、使用できるすべてのエージェントから削除されます。",
+  "mobile.agent.info.memory.scope.unavailable": "このエージェントは共有メモリを利用できません。",
   "mobile.agent.info.memory.inclusion.label": "メモリーの使い方",
   "mobile.agent.info.memory.inclusion.essential": "常に含める",
   "mobile.agent.info.memory.inclusion.searchable": "必要なときに検索",

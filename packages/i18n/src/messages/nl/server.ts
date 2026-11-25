@@ -454,6 +454,8 @@ export const messages = {
   "server.settings.memoryLimitDescription": "Hoeveel herinneringen elke agent op deze server kan bewaren.",
   "server.settings.memoryLimitLoadFailed": "Kan de geheugenlimiet van deze server niet laden.",
   "server.settings.memoryReview": "Geheugencontrole",
+  "server.settings.dreamReviewDescription":
+    "Na een pauze zoeken agents in recente chats naar blijvende feiten. Het aantal beurten bepaalt hoe vaak ze vaardigheden tijdens een chat beoordelen. Uit schakelt beide achtergrondcontroles uit.",
   "server.settings.memoryReviewDescription":
     "Hoe vaak agents op deze server op de achtergrond blijvende feiten uit hun chats bewaren.",
   "server.settings.memoryReviewOff": "Uit",

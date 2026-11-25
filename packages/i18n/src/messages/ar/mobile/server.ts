@@ -633,6 +633,8 @@ export const messages = {
   "mobile.server.settings.mediaApprovalAsk": "اسأل عند الحاجة إلى أرصدة",
   "mobile.server.settings.mediaApprovalAskSaveFailed": "تعذّر تغيير طلبات الأرصدة. أعد المحاولة.",
   "mobile.server.settings.memoryReview": "مراجعة الذاكرة",
+  "mobile.server.settings.dreamReviewDescription":
+    "يراجع الوكلاء المحادثات الأخيرة بعد توقف لاستخراج الحقائق طويلة الأجل. يحدد عدد الأدوار الفاصل بين مراجعات المهارات أثناء المحادثة. يوقف خيار الإيقاف كلتا المراجعتين في الخلفية.",
   "mobile.server.settings.memoryReviewDescription":
     "عدد المرات التي يحفظ فيها وكلاء هذا الخادم الحقائق الدائمة من دردشاتهم في الخلفية.",
   "mobile.server.settings.memoryReviewOff": "متوقف",

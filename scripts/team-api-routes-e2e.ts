@@ -1659,6 +1659,10 @@ const fakeAgents: TeamApiAgents = {
   updateMemory: unused("updateMemory"),
   deleteMemory: unused("deleteMemory"),
   clearMemories: unused("clearMemories"),
+  listScopedMemories: unused("listScopedMemories"),
+  createScopedMemory: unused("createScopedMemory"),
+  updateScopedMemory: unused("updateScopedMemory"),
+  deleteScopedMemory: unused("deleteScopedMemory"),
   listRoutines: (agentId) =>
     routineRecords
       .filter((routine) => routine.ownerId === agentId && routine.trigger.kind === "schedule")
