@@ -97,6 +97,7 @@ import { CONTEXT_COMPACT_CAPABILITY } from "./context-compact-v1";
 import { CONTEXT_RESET_CAPABILITY } from "./context-reset-v1";
 import { TEAM_CONTEXT_USAGE_CAPABILITY } from "./context-usage-v1";
 import { CONVERSATION_FILE_SEARCH_CAPABILITY } from "./conversation-file-search-v1";
+import { TEAM_CONVERSATION_TRACE_CAPABILITY } from "./conversation-trace-v1";
 import { CONVERSATION_UNREAD_FROM_CAPABILITY } from "./conversation-unread-from-v1";
 import { CRM_CAPABILITY } from "./crm-v1";
 import { CUSTOM_AGENTS_CAPABILITY } from "./custom-agents-v1";
@@ -488,6 +489,7 @@ export {
   TEAM_BROWSER_VIEW_VIEWPORT_CAPABILITY,
   TEAM_CHANNEL_ATTENTION_CAPABILITY,
   TEAM_CONTEXT_USAGE_CAPABILITY,
+  TEAM_CONVERSATION_TRACE_CAPABILITY,
   TEAM_HISTORY_EXTENT_CAPABILITY,
   TEAM_MEMORY_CHANGES_CAPABILITY,
   TEAM_MESSAGE_CLIENT_ID_CAPABILITY,
@@ -868,6 +870,7 @@ const TEAM_CAPABILITY_REGISTRY = [
   [AGENT_ERROR_LINK_CAPABILITY, V10],
   [AGENT_OUTCOMES_CAPABILITY, V10],
   [SCOPED_AGENT_MEMORIES_CAPABILITY, V10],
+  [TEAM_CONVERSATION_TRACE_CAPABILITY, V10],
 ] as const satisfies readonly (readonly [string, TeamCapabilityPlacement])[];
 
 export const TEAM_CURRENT_CAPABILITIES = TEAM_CAPABILITY_REGISTRY.map(([capability]) => capability);

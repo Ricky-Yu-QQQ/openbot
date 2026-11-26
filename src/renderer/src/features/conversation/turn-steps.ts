@@ -365,6 +365,9 @@ export function createTurnSteps(deps: {
                 tokens: analyticsTokens({ processedTokens: stored.tokens, cachedInput: stored.cachedInput ?? null }),
                 ...(stored.cachedInput === undefined ? {} : { cachedInput: stored.cachedInput }),
               }),
+          ...(stored?.outputTokens === undefined ? {} : { outputTokens: stored.outputTokens }),
+          ...(stored?.firstTokenMs === undefined ? {} : { firstTokenMs: stored.firstTokenMs }),
+          ...(stored?.generationMs === undefined ? {} : { generationMs: stored.generationMs }),
           ...(typeof stored?.costUsd === "number" ? { costUsd: stored.costUsd } : {}),
         },
       ];

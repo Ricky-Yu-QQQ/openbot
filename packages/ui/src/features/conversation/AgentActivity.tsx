@@ -9,6 +9,12 @@ import { useText } from "../../text";
 import { AgentAvatar } from "../agents/AgentAvatar";
 import { ActivityShine } from "./ActivityShine";
 import { type AgentStep, AgentStepList } from "./AgentSteps";
+import { formatTurnMetricDuration, formatTurnMetricRate } from "./turn-metrics-format";
+
+export interface AgentActivityMetrics {
+  firstTokenMs: number | null;
+  estimatedTokensPerSecond: number | null;
+}
 
 export const AGENT_ACTIVITY_LABELS = [
   "Working on it…",
@@ -67,6 +73,7 @@ export function AgentActivityIndicator(props: {
   plain?: boolean | undefined;
   outputShown?: boolean | undefined;
   activity?: AgentStepActivity | null | undefined;
+  metrics?: AgentActivityMetrics | null | undefined;
 }) {
   const { t, format } = useText();
   let reviewDetail: string | null | undefined;
@@ -105,6 +112,21 @@ export function AgentActivityIndicator(props: {
     const minutes = format.number(Math.floor(total / 60), { style: "unit", unit: "minute", unitDisplay: "narrow" });
     return `${minutes} ${seconds}`;
   });
+  const liveMetrics = createMemo(() => {
+    if (props.phase === "exiting" || props.waitingFor || !props.metrics) return null;
+    const parts: string[] = [];
+    if (props.metrics.firstTokenMs !== null) {
+      parts.push(t("chat.activity.ttft", { duration: formatTurnMetricDuration(props.metrics.firstTokenMs, format) }));
+    }
+    if (props.metrics.estimatedTokensPerSecond !== null) {
+      parts.push(
+        t("chat.activity.estimatedSpeed", {
+          rate: formatTurnMetricRate(props.metrics.estimatedTokensPerSecond, format),
+        }),
+      );
+    }
+    return parts.length > 0 ? parts.join(" · ") : null;
+  });
   return (
     <div
       class="agent-activity-entry"
@@ -142,6 +164,7 @@ export function AgentActivityIndicator(props: {
           </Show>
         </Show>
         <Show when={elapsed()}>{(time) => <span class="agent-activity-elapsed">{time()}</span>}</Show>
+        <Show when={liveMetrics()}>{(text) => <span class="agent-activity-metrics">{text()}</span>}</Show>
       </AgentActivityBody>
     </div>
   );

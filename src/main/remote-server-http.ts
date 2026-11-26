@@ -1,4 +1,8 @@
 import { isDynamicRecord, isString } from "@openbot/contracts/runtime-values";
+import {
+  addConversationTraces,
+  TEAM_CONVERSATION_TRACE_CAPABILITY,
+} from "@openbot/contracts/team-protocol/conversation-trace-v1";
 import { type TeamCurrentCapability, teamCapabilityHeaders } from "@openbot/contracts/team-protocol/current";
 import { teamHttpCodec } from "@openbot/contracts/team-protocol/http-codecs";
 import {
@@ -128,6 +132,7 @@ export const requestJson = Effect.fn("RemoteHttp.requestJson")(function* <T>(
     });
     if (options.capabilities?.includes(SKILL_LEARNING_CAPABILITY)) addSkillSuggestionNames(decodedValue, input);
     if (options.capabilities?.includes(TEAM_PROMPT_DETAIL_CAPABILITY)) addPromptQuestionDetails(decodedValue, input);
+    if (options.capabilities?.includes(TEAM_CONVERSATION_TRACE_CAPABILITY)) addConversationTraces(decodedValue, input);
     value = decodedValue;
   }
   if (!response.ok) {

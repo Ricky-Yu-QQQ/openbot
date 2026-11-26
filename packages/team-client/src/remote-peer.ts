@@ -34,6 +34,7 @@ import {
   teamProtocolV2AuthenticationTranscript,
   teamWebRtcClientProtocol,
 } from "@openbot/contracts/team-protocol";
+import { addConversationTraces } from "@openbot/contracts/team-protocol/conversation-trace-v1";
 import type { LiveVoiceEvent } from "@openbot/contracts/team-protocol/live-voice-v1";
 import { optionalTeamEvent, optionalTeamEventToCurrent } from "@openbot/contracts/team-protocol/optional-events";
 import { addPromptQuestionDetails } from "@openbot/contracts/team-protocol/prompt-detail-v1";
@@ -1732,6 +1733,7 @@ export function createRemoteTeamPeer(
           addUiBlockLocationRequests(decoded.event, frame.payload);
           addSkillSuggestionNames(decoded.event, frame.payload);
           addPromptQuestionDetails(decoded.event, frame.payload);
+          addConversationTraces(decoded.event, frame.payload);
         }
         yield* RemotePeerIO.use((io) => io.teamEvent(state.hostId, decoded.event));
       }
@@ -2482,6 +2484,7 @@ function withWireBlockExtensions<T>(state: PeerState, decoded: T, wire: unknown)
     addUiBlockLocationRequests(decoded, wire);
     addSkillSuggestionNames(decoded, wire);
     addPromptQuestionDetails(decoded, wire);
+    addConversationTraces(decoded, wire);
   }
   return decoded;
 }

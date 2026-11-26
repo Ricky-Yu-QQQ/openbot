@@ -2,6 +2,7 @@ import { generateKeyPairSync, randomBytes, sign, verify } from "node:crypto";
 import { EventEmitter } from "node:events";
 import type { AgentEvent, TeamRealtimeEvent } from "@openbot/contracts/ipc";
 import { isDynamicRecord, isNumber, isString } from "@openbot/contracts/runtime-values";
+import { addConversationTraces } from "@openbot/contracts/team-protocol/conversation-trace-v1";
 import {
   decodeTeamProtocolSupportExpanded,
   teamCapabilitiesForProtocol,
@@ -612,6 +613,7 @@ export class TeamWebRtcClientTransport extends EventEmitter<TeamWebRtcClientTran
         if (this.#sendsWireExtensions(hostId)) {
           addSkillSuggestionNames(body, envelope.body);
           addPromptQuestionDetails(body, envelope.body);
+          addConversationTraces(body, envelope.body);
         }
         if (method === "GET" && path === "/v1/compatibility" && status === 200) {
           const support = yield* remoteDecode(() => decodeTeamProtocolSupportExpanded(body));
@@ -1477,6 +1479,7 @@ export class TeamWebRtcClientTransport extends EventEmitter<TeamWebRtcClientTran
         if (this.#sendsWireExtensions(hostId)) {
           addSkillSuggestionNames(decoded.event, frame.payload);
           addPromptQuestionDetails(decoded.event, frame.payload);
+          addConversationTraces(decoded.event, frame.payload);
         }
         this.emit("event", hostId, decoded.event);
       }

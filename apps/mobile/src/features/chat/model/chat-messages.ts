@@ -90,6 +90,7 @@ export type ChatMessage =
   | {
       id: string;
       kind: "message";
+      turnId?: string | undefined;
       author: "agent" | "user";
       speaker?: ChannelMessage["author"];
       sender?: ConversationMessageSender;
@@ -558,6 +559,7 @@ export function projectChatMessages(
           projectSubagents(message) ?? {
             id: message.id,
             kind: "message",
+            turnId: message.turnId,
             author: message.author === "user" ? "user" : "agent",
             ...(otherMember ? { sender } : {}),
             ...(ownSender ? { mine: true } : {}),
@@ -908,6 +910,7 @@ function projectChannelMessage(
   return {
     id: entry.id,
     kind: "message",
+    turnId: entry.message.turnId,
     author: self ? "user" : "agent",
     ...(self ? { mine: true } : {}),
     speaker: entry.author,

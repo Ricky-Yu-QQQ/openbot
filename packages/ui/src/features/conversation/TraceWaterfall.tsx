@@ -1,3 +1,4 @@
+import { tokensPerSecond } from "@openbot/contracts/ipc";
 import type { AppTextKey } from "@openbot/i18n";
 import { Dynamic, type JSX } from "@solidjs/web";
 import { createMemo, createSignal, createStore, createUniqueId, For, onCleanup, Show, untrack } from "solid-js";
@@ -34,6 +35,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from ".
 import { Kbd } from "../../surface";
 import { type TextValue, useText } from "../../text";
 import { prefersReducedMotion } from "../../utils";
+import { formatTurnMetricDuration, formatTurnMetricRate } from "./turn-metrics-format";
 
 export type TraceSpanKind = "model" | "tool" | "waiting" | "handoff";
 
@@ -53,6 +55,9 @@ export interface TraceSpan {
   end: number | null;
   tokens?: number;
   cachedInput?: number;
+  outputTokens?: number;
+  firstTokenMs?: number;
+  generationMs?: number;
   costUsd?: number;
 }
 
@@ -180,32 +185,21 @@ function spanEnd(span: TraceSpan, now: number): number {
 }
 
 function unfinished(span: TraceSpan): TraceSpan {
-  const { failed: _failed, tokens: _tokens, cachedInput: _cachedInput, costUsd: _costUsd, ...open } = span;
+  const {
+    failed: _failed,
+    tokens: _tokens,
+    cachedInput: _cachedInput,
+    outputTokens: _outputTokens,
+    firstTokenMs: _firstTokenMs,
+    generationMs: _generationMs,
+    costUsd: _costUsd,
+    ...open
+  } = span;
   return { ...open, end: null };
 }
 
 function formatDuration(ms: number, format: TextValue["format"]): string {
-  const seconds = Math.max(0, ms) / 1_000;
-  if (ms > 0 && ms < 100) {
-    return format.number(Math.max(1, Math.round(ms)), {
-      style: "unit",
-      unit: "millisecond",
-      unitDisplay: "narrow",
-    });
-  }
-  if (seconds < 60) {
-    const digits = seconds < 10 ? 1 : 0;
-    return format.number(seconds, {
-      style: "unit",
-      unit: "second",
-      unitDisplay: "narrow",
-      maximumFractionDigits: digits,
-    });
-  }
-  const total = Math.round(seconds);
-  const minutes = format.number(Math.floor(total / 60), { style: "unit", unit: "minute", unitDisplay: "narrow" });
-  const rest = format.number(total % 60, { style: "unit", unit: "second", unitDisplay: "narrow" });
-  return `${minutes} ${rest}`;
+  return formatTurnMetricDuration(ms, format);
 }
 
 function formatCost(value: number, format: TextValue["format"]): string {
@@ -397,6 +391,9 @@ export function TraceWaterfall(props: TraceWaterfallProps) {
     let cost: number | null = null;
     let tokens: number | null = null;
     let cachedInput: number | null = null;
+    let outputTokens: number | null = null;
+    let generationMs: number | null = null;
+    let firstTokenMs: number | null = null;
     let modelCalls = 0;
     let toolCalls = 0;
     let errors = 0;
@@ -404,12 +401,18 @@ export function TraceWaterfall(props: TraceWaterfallProps) {
       if (span.costUsd !== undefined) cost = (cost ?? 0) + span.costUsd;
       if (span.tokens !== undefined) tokens = (tokens ?? 0) + span.tokens;
       if (span.cachedInput !== undefined) cachedInput = (cachedInput ?? 0) + span.cachedInput;
+      if (span.outputTokens !== undefined) outputTokens = (outputTokens ?? 0) + span.outputTokens;
+      if (span.generationMs !== undefined) generationMs = (generationMs ?? 0) + span.generationMs;
+      if (span.firstTokenMs !== undefined)
+        firstTokenMs = firstTokenMs === null ? span.firstTokenMs : Math.min(firstTokenMs, span.firstTokenMs);
       if (span.failed) errors += 1;
       if (children.has(span.id)) continue;
       if (span.kind === "model") modelCalls += 1;
       else if (span.kind === "tool" || span.kind === "handoff") toolCalls += 1;
     }
-    return { cost, tokens, cachedInput, modelCalls, toolCalls, errors };
+    const durationMs = generationMs !== null && generationMs > 0 ? generationMs : range().duration;
+    const speed = outputTokens !== null && outputTokens > 0 ? tokensPerSecond(outputTokens, durationMs, 100) : null;
+    return { cost, tokens, cachedInput, firstTokenMs, speed, modelCalls, toolCalls, errors };
   });
 
   const subtreeCost = createMemo(() => {
@@ -630,6 +633,8 @@ export function TraceWaterfall(props: TraceWaterfallProps) {
   const shownDuration = () => state.replay ?? range().duration;
   const formatShownDuration = (ms: number) => formatDuration(ms, format);
   const formatShownCost = (usd: number) => formatCost(usd, format);
+  const formatShownSpeed = (rate: number) =>
+    t("chat.trace.tokensPerSecond", { rate: formatTurnMetricRate(rate, format) });
 
   const rowView = (row: () => TraceRow) => {
     const detailId = createUniqueId();
@@ -710,6 +715,12 @@ export function TraceWaterfall(props: TraceWaterfallProps) {
 
       <dl class="trace-totals">
         <TraceTotal label={t("chat.trace.duration")} value={shownDuration()} format={formatShownDuration} />
+        <Show when={totals().firstTokenMs !== null}>
+          <TraceTotal label={t("chat.trace.ttft")} value={totals().firstTokenMs ?? 0} format={formatShownDuration} />
+        </Show>
+        <Show when={totals().speed !== null}>
+          <TraceTotal label={t("chat.trace.speed")} value={totals().speed ?? 0} format={formatShownSpeed} />
+        </Show>
         <Show when={totals().cost}>
           {(cost) => <TraceTotal label={t("chat.trace.cost")} value={cost()} format={formatShownCost} />}
         </Show>

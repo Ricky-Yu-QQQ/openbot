@@ -27,9 +27,16 @@ import { useReducedMotion } from "@/shared/lib/motion";
 import { isIOS } from "@/shared/lib/platform";
 import { useText } from "@/shared/lib/text";
 import { ChatMarkdown } from "../components/chat-markdown";
-import { turnDuration } from "../components/chat-turn-steps-row";
+import { formatTurnMetricDuration, formatTurnTokenRate, turnDuration } from "../components/chat-turn-steps-row";
 import { firstParam, useAgentConversation } from "../components/use-conversation-message";
-import { type TurnThinkingStep, turnStartLoaded, turnThinkingSteps, turnTimes } from "../model/turn-thinking";
+import {
+  type TurnThinkingStep,
+  turnStartLoaded,
+  turnThinkingSteps,
+  turnTimes,
+  turnTraceMetrics,
+} from "../model/turn-thinking";
+import { conversationTurnOutputTokens, useLiveTurnMetrics } from "../model/use-live-turn-metrics";
 
 const FOLLOW_SLACK = 48;
 const STEP_PAGE = 30;
@@ -216,9 +223,20 @@ export function TurnThinkingScreen() {
   const lines = useTurnStepLinesOf(serverId, shownTurnIds)[turnId];
   const steps = useMemo(() => turnThinkingSteps(messages, turnId, lines), [messages, turnId, lines]);
   const times = useMemo(() => turnTimes(messages, turnId), [messages, turnId]);
+  const traceMetrics = useMemo(() => turnTraceMetrics(messages, turnId), [messages, turnId]);
   const running = activeTurnId === turnId;
+  const liveOutputTokens = useMemo(
+    () => (running ? conversationTurnOutputTokens(messages, turnId) : 0),
+    [messages, running, turnId],
+  );
+  const liveMetrics = useLiveTurnMetrics(running ? turnId : null, liveOutputTokens, false);
   const elapsed = useElapsedSeconds(times?.startedAt ?? null, running);
   const seconds = running ? elapsed : times ? Math.round((times.endedAt - times.startedAt) / 1000) : null;
+  const displayedTtftMs = running ? (liveMetrics?.firstTokenMs ?? null) : (traceMetrics?.firstTokenMs ?? null);
+  const displayedSpeed = running
+    ? (liveMetrics?.estimatedTokensPerSecond ?? null)
+    : (traceMetrics?.tokensPerSecond ?? null);
+  const speedEstimated = running;
   const reducedMotion = useReducedMotion();
   const [foreground, muted, accent, rail] = useThemeColor(["foreground", "muted", "accent", "separator"]);
   const needsEarlier = hasOlder && !turnStartLoaded(messages, turnId);
@@ -383,6 +401,38 @@ export function TurnThinkingScreen() {
               {agent ? `${agent.name} · ${status}` : status}
             </Typography.Paragraph>
           </View>
+          {displayedTtftMs !== null || displayedSpeed !== null ? (
+            <View className="mb-4 flex-row flex-wrap gap-2">
+              {displayedTtftMs !== null ? (
+                <View className="rounded-xl border border-separator bg-control/60 px-3 py-1.5">
+                  <Typography.Paragraph type="body-xs" className="text-muted">
+                    {t("mobile.chat.thinking.ttft")}
+                  </Typography.Paragraph>
+                  <Typography.Paragraph
+                    type="body-sm"
+                    className="font-medium text-foreground"
+                    style={{ fontVariant: ["tabular-nums"] }}
+                  >
+                    {formatTurnMetricDuration(displayedTtftMs, text)}
+                  </Typography.Paragraph>
+                </View>
+              ) : null}
+              {displayedSpeed !== null ? (
+                <View className="rounded-xl border border-separator bg-control/60 px-3 py-1.5">
+                  <Typography.Paragraph type="body-xs" className="text-muted">
+                    {t("mobile.chat.thinking.speed")}
+                  </Typography.Paragraph>
+                  <Typography.Paragraph
+                    type="body-sm"
+                    className="font-medium text-foreground"
+                    style={{ fontVariant: ["tabular-nums"] }}
+                  >
+                    {formatTurnTokenRate(displayedSpeed, speedEstimated, text)}
+                  </Typography.Paragraph>
+                </View>
+              ) : null}
+            </View>
+          ) : null}
           {steps.length === 0 ? (
             <Typography.Paragraph type="body-sm" className="text-muted">
               {running ? t("mobile.chat.activity.thinking") : t("mobile.chat.thinking.empty")}

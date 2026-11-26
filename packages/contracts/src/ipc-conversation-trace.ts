@@ -23,6 +23,9 @@ export interface ConversationTurnTrace {
   steps: ConversationTraceStep[];
   tokens?: number | undefined;
   cachedInput?: number | undefined;
+  outputTokens?: number | undefined;
+  firstTokenMs?: number | undefined;
+  generationMs?: number | undefined;
   costUsd?: number | null | undefined;
 }
 
@@ -40,6 +43,9 @@ export function isConversationTurnTrace(value: unknown): value is ConversationTu
     value.steps.every(isConversationTraceStep) &&
     (value.tokens === undefined || isCount(value.tokens)) &&
     (value.cachedInput === undefined || isCount(value.cachedInput)) &&
+    (value.outputTokens === undefined || isCount(value.outputTokens)) &&
+    (value.firstTokenMs === undefined || isCount(value.firstTokenMs)) &&
+    (value.generationMs === undefined || isCount(value.generationMs)) &&
     (value.costUsd === undefined || value.costUsd === null || isCost(value.costUsd))
   );
 }
@@ -68,4 +74,45 @@ function isCount(value: unknown): value is number {
 
 function isCost(value: unknown): value is number {
   return isNumber(value) && Number.isFinite(value) && value >= 0;
+}
+
+export function estimateTextTokens(text: string): number {
+  if (text.trim().length === 0) return 0;
+  let cjk = 0;
+  let other = 0;
+  for (let index = 0; index < text.length; index += 1) {
+    const code = text.charCodeAt(index);
+    if (
+      (code >= 0x3000 && code <= 0x9fff) ||
+      (code >= 0xac00 && code <= 0xd7af) ||
+      (code >= 0xf900 && code <= 0xfaff) ||
+      (code >= 0xff00 && code <= 0xffef)
+    ) {
+      cjk += 1;
+    } else {
+      other += 1;
+    }
+  }
+  return Math.max(1, Math.round(cjk * 0.6 + other * 0.25));
+}
+
+export function tokensPerSecond(tokens: number, durationMs: number, minDurationMs = 100): number | null {
+  if (!Number.isFinite(tokens) || tokens <= 0 || !Number.isFinite(durationMs) || durationMs < minDurationMs) {
+    return null;
+  }
+  return (tokens * 1_000) / durationMs;
+}
+
+export function traceOutputTokensPerSecond(
+  trace: Pick<ConversationTurnTrace, "outputTokens" | "generationMs" | "startedAt" | "endedAt">,
+): number | null {
+  if (trace.outputTokens === undefined || trace.outputTokens <= 0) return null;
+  const fallbackMs = Date.parse(trace.endedAt ?? "") - Date.parse(trace.startedAt);
+  const durationMs =
+    trace.generationMs !== undefined && trace.generationMs > 0
+      ? trace.generationMs
+      : Number.isFinite(fallbackMs) && fallbackMs > 0
+        ? fallbackMs
+        : 0;
+  return tokensPerSecond(trace.outputTokens, durationMs, 100);
 }

@@ -893,6 +893,15 @@
   line-height: 20px;
 }
 
+.agent-activity-metrics {
+  flex: 0 0 auto;
+  color: var(--openbot-text-muted);
+  font-size: var(--openbot-text-sm);
+  font-variant-numeric: tabular-nums;
+  line-height: 20px;
+  white-space: nowrap;
+}
+
 .chat-action-marker {
   width: min(var(--openbot-chat-marker-width), calc(100% - var(--openbot-space-6)));
   min-height: var(--openbot-chat-marker-height);

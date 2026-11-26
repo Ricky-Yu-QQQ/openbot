@@ -1,4 +1,5 @@
 import type { AvatarMood } from "@openbot/brand/bloub-avatar-motion";
+import { Typography } from "heroui-native";
 import ChevronRight from "lucide-react-native/icons/chevron-right";
 import { useState } from "react";
 import { type ColorValue, Pressable, View } from "react-native";
@@ -63,6 +64,7 @@ function activityExiting() {
 export interface ChatActivitySpec {
   key: string;
   label: string;
+  meta?: string | undefined;
   accessibilityLabel: string;
   agent?: Pick<MobileAgent, "id" | "serverId" | "avatarHue" | "avatarSeed" | "avatarColor">;
   mood: AvatarMood;
@@ -131,6 +133,15 @@ export function ChatActivityRow({
               muted={muted}
               enabled={spec.shimmer}
             />
+            {spec.meta ? (
+              <Typography.Paragraph
+                type="body-xs"
+                numberOfLines={1}
+                style={{ color: muted, fontVariant: ["tabular-nums"] }}
+              >
+                {spec.meta}
+              </Typography.Paragraph>
+            ) : null}
           </View>
           {onPress ? <ChevronRight size={16} color={muted} style={MIRROR_IN_RTL} /> : null}
         </Animated.View>

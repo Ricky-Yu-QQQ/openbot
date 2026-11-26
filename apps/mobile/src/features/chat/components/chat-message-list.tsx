@@ -69,7 +69,11 @@ import {
   routineGroupKind,
 } from "@/features/chat/components/chat-routine-marker";
 import { ChatSubagents } from "@/features/chat/components/chat-subagents";
-import { ChatTurnStepsRow } from "@/features/chat/components/chat-turn-steps-row";
+import {
+  ChatTurnStepsRow,
+  formatTurnMetricDuration,
+  formatTurnTokenRate,
+} from "@/features/chat/components/chat-turn-steps-row";
 import { useActivityPresence } from "@/features/chat/components/use-activity-presence";
 import { CHAT_ROW_GAP, type ChatMotion } from "@/features/chat/components/use-chat-motion";
 import { useFoldScrollAnchor } from "@/features/chat/components/use-fold-scroll-anchor";
@@ -87,6 +91,7 @@ import {
   indexChatMessages,
 } from "@/features/chat/model/chat-messages";
 import type { TurnStepsSummary } from "@/features/chat/model/turn-thinking";
+import { useLiveTurnMetrics, visibleTurnOutputTokens } from "@/features/chat/model/use-live-turn-metrics";
 import { readableOn } from "@/features/onboarding/model/onboarding-colors";
 import { useChatBackdrop } from "@/features/settings/model/chat-backdrop";
 import { useChatRowShown, useThinkingDisplayPreference } from "@/features/settings/model/chat-details";
@@ -1912,6 +1917,10 @@ export const ChatMessageList = memo(function ChatMessageList({
     ],
   );
   const showThinking = useThinkingDisplayPreference((state) => state.enabled);
+  const trackedActivity = activities?.length ? activities[0] : activity;
+  const trackedTurnId = trackedActivity?.turnId ?? activeTurnId;
+  const trackedTokens = useMemo(() => visibleTurnOutputTokens(messages, trackedTurnId), [messages, trackedTurnId]);
+  const liveMetrics = useLiveTurnMetrics(trackedTurnId, trackedTokens, trackedActivity?.phase === "waiting");
   const activitySpec = (activity?: MobileAgentActivity): ChatActivitySpec | null => {
     const latestThinking = messages.findLast(
       (message) => message.kind === "thinking" && message.turnId === (activity?.turnId ?? activeTurnId),
@@ -1963,10 +1972,25 @@ export const ChatMessageList = memo(function ChatMessageList({
     const turnId = activity?.turnId ?? activeTurnId;
     if (!(activity || sending || awaitingTurn || activeTurnId || messages.some(isStreamingReply) || pendingReveal))
       return null;
+    const metricParts: string[] = [];
+    if (activity?.phase !== "waiting" && turnId && turnId === trackedTurnId && liveMetrics) {
+      if (liveMetrics.firstTokenMs !== null) {
+        metricParts.push(
+          t("mobile.chat.thinking.ttftInline", {
+            duration: formatTurnMetricDuration(liveMetrics.firstTokenMs, { t, format }),
+          }),
+        );
+      }
+      if (liveMetrics.estimatedTokensPerSecond !== null) {
+        metricParts.push(formatTurnTokenRate(liveMetrics.estimatedTokensPerSecond, true, { t, format }));
+      }
+    }
+    const meta = metricParts.length > 0 ? metricParts.join(" · ") : undefined;
     return {
       key: activity?.agentId ?? activityAgent?.id ?? target.id,
       label: activityLabel,
-      accessibilityLabel: `${activityAgent?.name ?? target.name}: ${activityLabel}`,
+      ...(meta ? { meta } : {}),
+      accessibilityLabel: `${activityAgent?.name ?? target.name}: ${activityLabel}${meta ? ` · ${meta}` : ""}`,
       agent: activityAgent,
       mood: animateMessages ? agentActivityMood(activity) : "idle",
       online,

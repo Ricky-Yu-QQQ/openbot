@@ -19,6 +19,9 @@ export interface ToolOutcome {
 
 interface RunningTrace {
   startedAt: string;
+  startedAtMs: number;
+  firstTokenAtMs: number | null;
+  lastTokenAt: Map<string, number>;
   steps: Map<string, ConversationTraceStep>;
   outcomes: Map<string, ToolOutcome>;
 }
@@ -26,8 +29,29 @@ interface RunningTrace {
 export class TurnTraces {
   readonly #turns = new Map<string, RunningTrace>();
 
-  begin(turnId: string, startedAt: string): void {
-    this.#turns.set(turnId, { startedAt, steps: new Map(), outcomes: new Map() });
+  begin(turnId: string, startedAt: string, startedAtMs = Date.now()): void {
+    const parsed = Date.parse(startedAt);
+    this.#turns.set(turnId, {
+      startedAt,
+      startedAtMs: Number.isFinite(parsed) ? parsed : startedAtMs,
+      firstTokenAtMs: null,
+      lastTokenAt: new Map(),
+      steps: new Map(),
+      outcomes: new Map(),
+    });
+  }
+
+  recordToken(turnId: string, itemId: string, atMs = Date.now()): void {
+    const trace = this.#turns.get(turnId);
+    if (!trace) return;
+    trace.firstTokenAtMs ??= atMs;
+    if (itemId) trace.lastTokenAt.set(itemId, atMs);
+  }
+
+  ensureFirstToken(turnId: string, atMs = Date.now()): void {
+    const trace = this.#turns.get(turnId);
+    if (!trace) return;
+    trace.firstTokenAtMs ??= atMs;
   }
 
   observe(
@@ -82,7 +106,18 @@ export class TurnTraces {
     const trace = this.#turns.get(turnId);
     this.#turns.delete(turnId);
     if (!trace) return null;
-    return { startedAt: trace.startedAt, endedAt, steps: [...trace.steps.values()] };
+    const parsedEndedAt = Date.parse(endedAt);
+    const endedAtMs = Number.isFinite(parsedEndedAt) ? parsedEndedAt : Date.now();
+    const firstTokenMs =
+      trace.firstTokenAtMs === null ? undefined : Math.max(0, Math.round(trace.firstTokenAtMs - trace.startedAtMs));
+    const generationMs = computeGenerationMs(trace, endedAtMs);
+    return {
+      startedAt: trace.startedAt,
+      endedAt,
+      steps: [...trace.steps.values()],
+      ...(firstTokenMs === undefined ? {} : { firstTokenMs }),
+      ...(generationMs !== undefined && generationMs > 0 ? { generationMs } : {}),
+    };
   }
 
   drop(turnId: string): void {
@@ -92,6 +127,38 @@ export class TurnTraces {
   clear(): void {
     this.#turns.clear();
   }
+}
+
+function computeGenerationMs(trace: RunningTrace, endedAtMs: number): number | undefined {
+  const intervals: Array<[number, number]> = [];
+  for (const step of trace.steps.values()) {
+    if (step.kind !== "reasoning" && step.kind !== "message") continue;
+    const startMs = Date.parse(step.startedAt);
+    if (!Number.isFinite(startMs)) continue;
+    const parsedEnd = step.endedAt !== null ? Date.parse(step.endedAt) : Number.NaN;
+    const endMs = Number.isFinite(parsedEnd) ? parsedEnd : (trace.lastTokenAt.get(step.id) ?? endedAtMs);
+    if (endMs > startMs) intervals.push([startMs, endMs]);
+  }
+  if (intervals.length > 0) {
+    intervals.sort((left, right) => left[0] - right[0]);
+    let mergedSum = 0;
+    let [currentStart, currentEnd] = intervals[0] ?? [0, 0];
+    for (let index = 1; index < intervals.length; index += 1) {
+      const [start, end] = intervals[index] ?? [0, 0];
+      if (start <= currentEnd) {
+        if (end > currentEnd) currentEnd = end;
+      } else {
+        mergedSum += currentEnd - currentStart;
+        currentStart = start;
+        currentEnd = end;
+      }
+    }
+    mergedSum += currentEnd - currentStart;
+    if (mergedSum > 0) return Math.round(mergedSum);
+  }
+  if (trace.firstTokenAtMs !== null && endedAtMs > trace.firstTokenAtMs)
+    return Math.round(endedAtMs - trace.firstTokenAtMs);
+  return undefined;
 }
 
 export function traceMessage(

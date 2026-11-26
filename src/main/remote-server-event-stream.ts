@@ -10,6 +10,10 @@ import { decodeRecord } from "@openbot/contracts/ipc-decoding";
 import { isString } from "@openbot/contracts/runtime-values";
 import { TEAM_API_ROUTES } from "@openbot/contracts/team-api-routes";
 import {
+  addConversationTraces,
+  TEAM_CONVERSATION_TRACE_CAPABILITY,
+} from "@openbot/contracts/team-protocol/conversation-trace-v1";
+import {
   supportsTeamCapability,
   type TeamCurrentCapability,
   teamCapabilitiesForProtocol,
@@ -551,6 +555,7 @@ export class RemoteEventStream {
             const event = decoded.event;
             if (this.#advertises(serverId, SKILL_LEARNING_CAPABILITY)) addSkillSuggestionNames(event, value);
             if (this.#advertises(serverId, TEAM_PROMPT_DETAIL_CAPABILITY)) addPromptQuestionDetails(event, value);
+            if (this.#advertises(serverId, TEAM_CONVERSATION_TRACE_CAPABILITY)) addConversationTraces(event, value);
             if (event.type === "team-identity") {
               this.#onServerIdentity(serverId, { serverName: event.serverName, logoVersion: event.logoVersion });
             } else if (event.type === "team-presence") {

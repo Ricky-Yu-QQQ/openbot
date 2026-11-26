@@ -11,6 +11,11 @@ import { AGENT_TASK_UI_BLOCKS_CAPABILITY } from "@openbot/contracts/team-protoco
 import { browserViewStreamSessionId } from "@openbot/contracts/team-protocol/browser-view-v1";
 import { TEAM_PROTOCOL_CAPABILITY_LIMITS } from "@openbot/contracts/team-protocol/capability-limits";
 import {
+  addConversationTraces,
+  TEAM_CONVERSATION_TRACE_CAPABILITY,
+  withConversationTraces,
+} from "@openbot/contracts/team-protocol/conversation-trace-v1";
+import {
   AGENT_ERROR_LINK_CAPABILITY,
   BROWSER_SIGN_IN_CAPABILITY,
   BROWSER_VAULT_SKIP_CAPABILITY,
@@ -962,6 +967,8 @@ export class TeamWebRtcHostPeer {
           frame = withUiBlockLocationRequests(frame, event);
         if (this.#peerCapabilities.has(SKILL_LEARNING_CAPABILITY)) frame = withSkillSuggestionNames(frame, event);
         if (this.#peerCapabilities.has(TEAM_PROMPT_DETAIL_CAPABILITY)) frame = withPromptQuestionDetails(frame, event);
+        if (this.#peerCapabilities.has(TEAM_CONVERSATION_TRACE_CAPABILITY))
+          frame = withConversationTraces(frame, event);
       } catch {
         return;
       }
@@ -1355,5 +1362,6 @@ function withBlockExtensions(
   if (capabilities.has(TEAM_UI_BLOCK_LOCATION_CAPABILITY)) addUiBlockLocationRequests(encoded, source);
   if (capabilities.has(SKILL_LEARNING_CAPABILITY)) addSkillSuggestionNames(encoded, source);
   if (capabilities.has(TEAM_PROMPT_DETAIL_CAPABILITY)) addPromptQuestionDetails(encoded, source);
+  if (capabilities.has(TEAM_CONVERSATION_TRACE_CAPABILITY)) addConversationTraces(encoded, source);
   return encoded;
 }

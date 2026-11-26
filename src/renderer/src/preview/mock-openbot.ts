@@ -359,6 +359,9 @@ function mockTurnTrace(turnId: string, endedAt: Date): ConversationTurnTrace {
     ],
     tokens: 18_342,
     cachedInput: 14_120,
+    outputTokens: 486,
+    firstTokenMs: 180,
+    generationMs: 2_080,
     costUsd: 0.0427,
   };
 }

@@ -1,10 +1,37 @@
-import { type ChannelMessage, type ConversationMessage, isAgentAnswer } from "@openbot/contracts/ipc";
+import {
+  type ChannelMessage,
+  type ConversationMessage,
+  type ConversationTurnTrace,
+  isAgentAnswer,
+  traceOutputTokensPerSecond,
+} from "@openbot/contracts/ipc";
 import { isTurnThought, type TurnStepLine, type TurnStepLines } from "@/features/workspace/model/turn-step-lines";
 import { messageTime } from "./message-time";
 
 export type TurnThinkingStep =
   | { id: string; kind: "thought"; text: string; createdAt: string; streaming: boolean }
   | { id: string; kind: "progress"; text: string };
+
+export interface TurnTraceMetrics {
+  firstTokenMs: number | null;
+  outputTokens: number | null;
+  tokensPerSecond: number | null;
+  tokens: number | null;
+}
+
+export function turnTraceMetrics(messages: readonly ConversationMessage[], turnId: string): TurnTraceMetrics | null {
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    const trace = messages[index]?.turnId === turnId ? messages[index]?.trace : undefined;
+    if (!trace) continue;
+    const firstTokenMs = trace.firstTokenMs ?? null;
+    const outputTokens = trace.outputTokens ?? null;
+    const tokensPerSecond = traceOutputTokensPerSecond(trace);
+    const tokens = trace.tokens ?? null;
+    if (firstTokenMs === null && outputTokens === null && tokensPerSecond === null && tokens === null) return null;
+    return { firstTokenMs, outputTokens, tokensPerSecond, tokens };
+  }
+  return null;
+}
 
 export function turnThinkingSteps(
   messages: readonly ConversationMessage[],
@@ -14,7 +41,17 @@ export function turnThinkingSteps(
   const thoughts = messages.filter((message) => message.turnId === turnId && isTurnThought(message));
   const known = new Set(thoughts.map((message) => message.id));
   const byThought = new Map<string | null, TurnThinkingStep[]>();
-  for (const line of lines) {
+  const resolvedLines =
+    lines.length > 0
+      ? lines
+      : (messages
+          .findLast((message) => message.turnId === turnId && message.trace !== undefined)
+          ?.trace?.steps.flatMap((step): TurnStepLine[] =>
+            step.kind === "tool" && step.text?.trim()
+              ? [{ id: `${turnId}:trace:${step.id}`, text: step.text, after: null }]
+              : [],
+          ) ?? []);
+  for (const line of resolvedLines) {
     const after = line.after !== null && known.has(line.after) ? line.after : null;
     const group = byThought.get(after) ?? [];
     group.push({ id: line.id, kind: "progress", text: line.text });
@@ -59,6 +96,8 @@ export interface TurnStepsSummary {
   turnId: string;
   steps: number;
   seconds: number | null;
+  firstTokenMs?: number | null | undefined;
+  tokensPerSecond?: number | null | undefined;
 }
 
 export function thinkingRowId(turnId: string): string {
@@ -85,6 +124,7 @@ interface TurnTally {
   silent: boolean;
   startedAt?: number;
   endedAt?: number;
+  trace?: ConversationTurnTrace | undefined;
 }
 
 function tallyTurns<T>(
@@ -104,6 +144,7 @@ function tallyTurns<T>(
       turn = { thoughts: 0, thoughtRowId: "", answerId: null, silent: false };
       turns.set(turnId, turn);
     }
+    if (message.trace) turn.trace = message.trace;
     if (thought) {
       if (turn.thoughts === 0) turn.thoughtRowId = entry.rowId;
       turn.thoughts += 1;
@@ -122,6 +163,10 @@ function turnSeconds(turn: TurnTally): number | null {
   return start === undefined ? null : Math.round((Math.max(start, turn.endedAt ?? 0) - start) / 1000);
 }
 
+function traceToolCount(trace: ConversationTurnTrace | undefined): number {
+  return trace?.steps.filter((step) => step.kind === "tool" && step.text?.trim()).length ?? 0;
+}
+
 export function finishedTurnSummaries(
   messages: readonly ConversationMessage[],
   activeTurnId: string | null,
@@ -133,10 +178,20 @@ export function finishedTurnSummaries(
   );
   const summaries = new Map<string, TurnStepsSummary>();
   for (const [turnId, turn] of turns) {
-    const steps = turn.thoughts + (lines[turnId]?.length ?? 0);
-    if (steps === 0) continue;
+    const liveLines = lines[turnId]?.length ?? 0;
+    const steps = turn.thoughts + (liveLines > 0 ? liveLines : traceToolCount(turn.trace));
+    const tokensPerSecond = turn.trace ? traceOutputTokensPerSecond(turn.trace) : null;
+    const firstTokenMs = turn.trace?.firstTokenMs ?? null;
+    if (steps === 0 && tokensPerSecond === null && firstTokenMs === null) continue;
     const rowId = turn.answerId ?? (turn.thoughts > 0 && !turn.silent ? thinkingRowId(turnId) : null);
-    if (rowId) summaries.set(rowId, { turnId, steps, seconds: turnSeconds(turn) });
+    if (rowId)
+      summaries.set(rowId, {
+        turnId,
+        steps,
+        seconds: turnSeconds(turn),
+        firstTokenMs,
+        tokensPerSecond,
+      });
   }
   return keptSummaries(summaries, previous);
 }
@@ -163,7 +218,13 @@ export function unansweredChannelTurnSummaries(
   for (const [turnId, turn] of turns) {
     const agentId = authors.get(turnId);
     if (turn.thoughts === 0 || turn.answerId || turn.silent || !agentId || running(turnId, agentId)) continue;
-    summaries.set(turn.thoughtRowId, { turnId, steps: turn.thoughts, seconds: turnSeconds(turn) });
+    summaries.set(turn.thoughtRowId, {
+      turnId,
+      steps: turn.thoughts,
+      seconds: turnSeconds(turn),
+      firstTokenMs: turn.trace?.firstTokenMs ?? null,
+      tokensPerSecond: turn.trace ? traceOutputTokensPerSecond(turn.trace) : null,
+    });
   }
   return keptSummaries(summaries, previous);
 }
@@ -176,7 +237,13 @@ function keptSummaries(
     previous?.size === summaries.size &&
     [...summaries].every(([id, summary]) => {
       const kept = previous.get(id);
-      return kept?.turnId === summary.turnId && kept.steps === summary.steps && kept.seconds === summary.seconds;
+      return (
+        kept?.turnId === summary.turnId &&
+        kept.steps === summary.steps &&
+        kept.seconds === summary.seconds &&
+        kept.firstTokenMs === summary.firstTokenMs &&
+        kept.tokensPerSecond === summary.tokensPerSecond
+      );
     });
   return same && previous ? previous : summaries;
 }

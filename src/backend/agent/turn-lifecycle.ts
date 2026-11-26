@@ -1274,6 +1274,7 @@ export class TurnLifecycle {
       notification.method === "item/agentMessage/delta" && delta.trim() !== "" && message.itemType !== "commentary",
       delta.trim() !== "",
     );
+    if (delta.trim() !== "") this.#traces.recordToken(turnId, itemId);
     this.#traces.observe(
       turnId,
       itemId,
@@ -1355,11 +1356,12 @@ export class TurnLifecycle {
         const sentAt = starting ? Date.parse(starting.createdAt) : Number.NaN;
         const start = starting ? (this.#deliveryStarts.get(starting.id) ?? null) : null;
         for (const [id, candidate] of this.#deliveryStarts) if (candidate === start) this.#deliveryStarts.delete(id);
+        const startedAtMs = Date.now();
         this.#runningTurns.set(turnId, {
           client: source,
           agentId,
           threadId,
-          startedAt: Date.now(),
+          startedAt: startedAtMs,
           sentAt: Number.isFinite(sentAt) ? sentAt : null,
           start,
           firstOutputAt: null,
@@ -1374,13 +1376,13 @@ export class TurnLifecycle {
           narrationOpenTools: new Set(),
           openTools: new Set(),
           failureReports: new Set(),
-          lastEventAt: Date.now(),
+          lastEventAt: startedAtMs,
           unprompted,
           reports: new Map(),
           continues:
             unprompted && isRecord(params) && Array.isArray(params.continues) ? params.continues.filter(isString) : [],
         });
-        this.#traces.begin(turnId, new Date().toISOString());
+        this.#traces.begin(turnId, new Date(startedAtMs).toISOString(), startedAtMs);
         const publicThreadId = this.#conversation.publicThreadId(agentId, threadId);
         const reportsKey = `${agentId}\u0000${publicThreadId}`;
         const reports = this.#unreadReports.get(reportsKey);
@@ -3729,8 +3731,10 @@ export class TurnLifecycle {
               result: completed ? toolResultText(item, (text) => redactText(this.#hooks.redactMcp(text))) : null,
             }),
       });
-    } else if (item.type === "agentMessage")
+    } else if (item.type === "agentMessage") {
+      if (isString(item.text) && item.text.trim() !== "") this.#traces.ensureFirstToken(turnId);
       this.#traces.observe(turnId, item.id, item.phase === "commentary" ? "reasoning" : "message", { completed });
+    }
   }
 
   #attachTrace(
@@ -3741,7 +3745,7 @@ export class TurnLifecycle {
   ): ConversationMessage | undefined {
     const message = traceMessage(messages, turnId);
     if (!message) return undefined;
-    let usage: { tokens: number; cachedInput: number; costUsd: number | null } | null = null;
+    let usage: { tokens: number; outputTokens: number; cachedInput: number; costUsd: number | null } | null = null;
     try {
       const since = new Date(Date.parse(trace.startedAt) - TURN_USAGE_MARGIN_MS).toISOString();
       usage = this.#store.database.usage.readTurnTotals(agentId, turnId, since);
@@ -3749,7 +3753,13 @@ export class TurnLifecycle {
       logger.warn("The usage of a turn could not be read for its trace.", { error });
     }
     message.trace = usage
-      ? { ...trace, tokens: usage.tokens, cachedInput: usage.cachedInput, costUsd: usage.costUsd }
+      ? {
+          ...trace,
+          tokens: usage.tokens,
+          cachedInput: usage.cachedInput,
+          costUsd: usage.costUsd,
+          ...(usage.outputTokens > 0 ? { outputTokens: usage.outputTokens } : {}),
+        }
       : trace;
     return message;
   }
