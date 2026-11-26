@@ -277,6 +277,7 @@
 }
 
 .trace-row[data-hovered],
+.trace-row[data-detail-open],
 .trace-row:has(.trace-name-button:focus-visible) {
   --trace-row-tint: var(--openbot-hover);
 }
@@ -404,13 +405,37 @@
   color: var(--openbot-danger-text);
 }
 
-.trace-span-error-row {
+.trace-span-detail-row {
   position: relative;
   z-index: 2;
+  display: grid;
+  gap: var(--openbot-space-1-5);
   padding: var(--openbot-space-1-5) var(--openbot-space-2);
   padding-inline-start: calc(var(--openbot-space-2) + (var(--trace-depth, 0) + 1) * var(--openbot-space-4));
   border-bottom: 1px solid var(--openbot-border);
   background: var(--trace-surface);
+}
+
+.trace-span-body {
+  max-height: 260px;
+  margin: 0;
+  overflow: auto;
+  border: 1px solid var(--openbot-border);
+  border-radius: var(--openbot-radius-xs);
+  background: var(--openbot-bg-control);
+  padding: var(--openbot-space-2);
+  color: var(--openbot-text-primary);
+  font-size: var(--openbot-text-sm);
+  line-height: var(--openbot-leading-md);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.trace-span-body[data-mono] {
+  color: var(--openbot-text-secondary);
+  font-family: var(--openbot-font-mono);
+  line-height: var(--openbot-leading-sm);
 }
 
 .trace-span-error {
@@ -427,6 +452,7 @@
   line-height: var(--openbot-leading-sm);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+  user-select: text;
 }
 
 .trace-row[data-running] .trace-span-name {

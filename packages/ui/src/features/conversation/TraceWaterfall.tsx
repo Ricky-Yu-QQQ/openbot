@@ -44,6 +44,7 @@ export interface TraceSpan {
   parentId: string | null;
   name: string;
   detail?: string;
+  body?: string | undefined;
   kind: TraceSpanKind;
   icon?: TraceSpanIcon;
   failed?: boolean;
@@ -108,7 +109,7 @@ const SHORTCUT = { mac: "⌘F", pc: "Ctrl F" } as const satisfies Record<TraceKe
 
 interface TraceViewState {
   collapsed: Record<string, boolean>;
-  errors: Record<string, boolean>;
+  expandedDetails: Record<string, boolean>;
   query: string;
   replay: number | null;
   playing: boolean;
@@ -226,7 +227,7 @@ export function TraceWaterfall(props: TraceWaterfallProps) {
   const { t, format } = text;
   const [state, setState] = createStore<TraceViewState>({
     collapsed: {},
-    errors: {},
+    expandedDetails: {},
     query: untrack(() => props.defaultQuery) ?? "",
     replay: null,
     playing: false,
@@ -292,7 +293,7 @@ export function TraceWaterfall(props: TraceWaterfallProps) {
     const kept = new Set<string>();
     const parents = parentOf();
     for (const span of view().spans) {
-      const haystack = `${span.name} ${span.detail ?? ""} ${span.error ?? ""}`.toLocaleLowerCase();
+      const haystack = `${span.name} ${span.detail ?? ""} ${span.body ?? ""} ${span.error ?? ""}`.toLocaleLowerCase();
       if (!haystack.includes(query)) continue;
       for (let id: string | undefined = span.id; id !== undefined && !kept.has(id); id = parents.get(id)) kept.add(id);
     }
@@ -322,15 +323,17 @@ export function TraceWaterfall(props: TraceWaterfallProps) {
 
   const rows = () => layout().rows;
 
+  const bodyOf = (row: TraceRow) => (row.parent ? undefined : row.span.body?.trim() || undefined);
   const errorOf = (row: TraceRow) => (row.parent || !row.span.failed ? undefined : row.span.error);
-  const errorOpen = (row: TraceRow) => errorOf(row) !== undefined && state.errors[row.span.id] === true;
-  const toggleError = (id: string) =>
+  const hasDetail = (row: TraceRow) => bodyOf(row) !== undefined || errorOf(row) !== undefined;
+  const detailOpen = (row: TraceRow) => hasDetail(row) && state.expandedDetails[row.span.id] === true;
+  const toggleDetail = (id: string) =>
     setState((draft) => {
-      draft.errors[id] = !draft.errors[id];
+      draft.expandedDetails[id] = !draft.expandedDetails[id];
     });
-  const [errorHeights, setErrorHeights] = createStore<Record<string, number>>({});
-  const setErrorHeight = (id: string, height: number) =>
-    setErrorHeights((draft) => {
+  const [detailHeights, setDetailHeights] = createStore<Record<string, number>>({});
+  const setDetailHeight = (id: string, height: number) =>
+    setDetailHeights((draft) => {
       draft[id] = height;
     });
 
@@ -461,7 +464,7 @@ export function TraceWaterfall(props: TraceWaterfallProps) {
     const index = new Map(shown.map((row, at) => [row.span.id, at]));
     const shifts = [0];
     for (const row of shown)
-      shifts.push((shifts.at(-1) ?? 0) + (errorOpen(row) ? (errorHeights[row.span.id] ?? 0) : 0));
+      shifts.push((shifts.at(-1) ?? 0) + (detailOpen(row) ? (detailHeights[row.span.id] ?? 0) : 0));
     const trunks = new Map<string, TraceHandoff>();
     const branches = new Map<string, TraceHandoff>();
     shown.forEach((row, at) => {
@@ -629,8 +632,8 @@ export function TraceWaterfall(props: TraceWaterfallProps) {
   const formatShownCost = (usd: number) => formatCost(usd, format);
 
   const rowView = (row: () => TraceRow) => {
-    const errorId = createUniqueId();
-    const shownError = () => (errorOpen(row()) ? errorOf(row()) : undefined);
+    const detailId = createUniqueId();
+    const open = () => detailOpen(row());
     return (
       <>
         <TraceRowView
@@ -649,20 +652,21 @@ export function TraceWaterfall(props: TraceWaterfallProps) {
           onFocus={() => setActive(row().span.id)}
           onKeyDown={(event) => onRowKeyDown(event, row())}
           onSelect={() => props.onSelectSpan?.(row().span.id)}
-          error={errorOf(row())}
-          errorOpen={errorOpen(row())}
-          errorId={errorId}
-          onToggleError={() => toggleError(row().span.id)}
+          hasDetail={hasDetail(row())}
+          detailOpen={open()}
+          detailId={detailId}
+          hasErrorOnly={bodyOf(row()) === undefined && errorOf(row()) !== undefined}
+          onToggleDetail={() => toggleDetail(row().span.id)}
         />
-        <Show when={shownError()}>
-          {(error) => (
-            <TraceSpanError
-              id={errorId}
-              error={error()}
-              depth={row().depth}
-              onHeight={(height) => setErrorHeight(row().span.id, height)}
-            />
-          )}
+        <Show when={open()}>
+          <TraceSpanDetail
+            id={detailId}
+            body={bodyOf(row())}
+            error={errorOf(row())}
+            mono={row().span.icon === "command"}
+            depth={row().depth}
+            onHeight={(height) => setDetailHeight(row().span.id, height)}
+          />
         </Show>
       </>
     );
@@ -931,10 +935,11 @@ function TraceRowView(props: {
   onFocus: () => void;
   onKeyDown: (event: KeyboardEvent) => void;
   onSelect: () => void;
-  error: string | undefined;
-  errorOpen: boolean;
-  errorId: string;
-  onToggleError: () => void;
+  hasDetail: boolean;
+  detailOpen: boolean;
+  detailId: string;
+  hasErrorOnly: boolean;
+  onToggleDetail: () => void;
 }) {
   const { t } = useText();
   const span = () => props.row.span;
@@ -952,26 +957,28 @@ function TraceRowView(props: {
   const expanded = () => (props.open ? "true" : "false");
   const tabIndex = () => (props.focusable ? 0 : -1);
   const select = () => {
-    if (props.error !== undefined) props.onToggleError();
+    if (props.hasDetail) props.onToggleDetail();
     else if (props.selectable) props.onSelect();
   };
   const nameExpanded = () => {
     if (props.row.parent) return expanded();
-    if (props.error === undefined) return undefined;
-    return props.errorOpen ? "true" : "false";
+    if (!props.hasDetail) return undefined;
+    return props.detailOpen ? "true" : "false";
   };
-  const nameControls = () => (props.errorOpen ? props.errorId : undefined);
+  const nameControls = () => (props.detailOpen ? props.detailId : undefined);
   const nameLabel = () => {
     const name = `${span().name}, ${props.label}`;
-    if (props.error === undefined) return name;
-    return `${name}, ${t(props.errorOpen ? "chat.steps.hideError" : "chat.steps.showError")}`;
+    if (!props.hasDetail) return name;
+    if (props.hasErrorOnly) return `${name}, ${t(props.detailOpen ? "chat.steps.hideError" : "chat.steps.showError")}`;
+    return `${name}, ${t(props.detailOpen ? "chat.trace.collapse" : "chat.trace.expand", { name: span().name })}`;
   };
   return (
     <div
       class="trace-row"
       data-span-id={span().id}
       data-hovered={props.hovered === span().id ? "" : undefined}
-      data-selectable={props.selectable || props.error !== undefined ? "" : undefined}
+      data-selectable={props.selectable || props.hasDetail ? "" : undefined}
+      data-detail-open={props.detailOpen ? "" : undefined}
       data-parent={props.row.parent ? "" : undefined}
       data-failed={span().failed ? "" : undefined}
       data-running={running() ? "" : undefined}
@@ -1082,17 +1089,35 @@ function TraceRowView(props: {
   );
 }
 
-function TraceSpanError(props: { id: string; error: string; depth: number; onHeight: (height: number) => void }) {
+function TraceSpanDetail(props: {
+  id: string;
+  body: string | undefined;
+  error: string | undefined;
+  mono: boolean;
+  depth: number;
+  onHeight: (height: number) => void;
+}) {
   const observer = new ResizeObserver((entries) => {
     for (const entry of entries) if (entry.target instanceof HTMLElement) props.onHeight(entry.target.offsetHeight);
   });
   onCleanup(() => observer.disconnect());
   const rowStyle = () => ({ "--trace-depth": String(props.depth) });
   return (
-    <div class="trace-span-error-row" style={rowStyle()} ref={(element) => observer.observe(element)}>
-      <pre id={props.id} class="trace-span-error" dir="auto">
-        {props.error}
-      </pre>
+    <div id={props.id} class="trace-span-detail-row" style={rowStyle()} ref={(element) => observer.observe(element)}>
+      <Show when={props.body}>
+        {(body) => (
+          <div class="trace-span-body" data-mono={props.mono ? "" : undefined} dir="auto">
+            {body()}
+          </div>
+        )}
+      </Show>
+      <Show when={props.error}>
+        {(error) => (
+          <pre class="trace-span-error" dir="auto">
+            {error()}
+          </pre>
+        )}
+      </Show>
     </div>
   );
 }

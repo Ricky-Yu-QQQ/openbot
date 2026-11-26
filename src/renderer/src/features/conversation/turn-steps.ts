@@ -1,4 +1,4 @@
-import { analyticsTokens, type ConversationTurnTrace } from "@openbot/contracts/ipc";
+import { analyticsTokens, type ConversationMemoryChange, type ConversationTurnTrace } from "@openbot/contracts/ipc";
 import type { AgentMessage } from "@openbot/ui/data";
 import type { AgentStep, AgentStepsFacts } from "@openbot/ui/features/conversation/AgentSteps";
 import { silentAgentAnswer } from "@openbot/ui/features/conversation/new-message-tally";
@@ -45,15 +45,25 @@ export interface TraceLabels {
   subagent: (title: string) => string;
   reply: string;
   agentNames: (ids: readonly string[]) => string;
+  memorySummary: (changes: readonly ConversationMemoryChange[]) => string;
+  memoryItem: (change: ConversationMemoryChange) => string;
 }
 
 type TimedStep = { step: AgentStep; at: number };
+
+function toolBody(progressText: string, command: string): string | undefined {
+  if (command) {
+    return progressText && progressText !== command ? `${progressText}\n\n${command}` : command;
+  }
+  return progressText || undefined;
+}
 
 function storedSpans(
   trace: ConversationTurnTrace,
   timed: readonly TimedStep[],
   turnEnd: number,
   subagentTitles: ReadonlyMap<string, string>,
+  answerBody: string | undefined,
   labels: TraceLabels,
 ): TraceSpan[] {
   const thoughts = new Map<string, string>();
@@ -75,11 +85,13 @@ function storedSpans(
     previousEnd = Math.max(previousEnd, end);
     const failed = step.failed === true;
     if (step.kind === "reasoning") {
-      const title = thoughtTitle(thoughts.get(step.id) ?? "");
+      const fullThought = thoughts.get(step.id)?.trim() ?? "";
+      const title = thoughtTitle(fullThought);
       spans.push({
         id: step.id,
         parentId: "turn",
         name: title || labels.thinking,
+        ...(fullThought ? { body: fullThought } : {}),
         kind: "model",
         icon: "thinking",
         failed,
@@ -91,18 +103,25 @@ function storedSpans(
       const line = lines.findIndex((candidate) => candidate.kind === "progress" && candidate.text === text);
       const id = line === -1 ? step.id : (lines.splice(line, 1)[0]?.id ?? step.id);
       const subagent = subagentTitles.get(step.id);
-      const command = step.command?.trim().split("\n", 1)[0];
-      const span: TraceSpan = { id, parentId: "turn", name: labels.progress(text), kind: "tool", failed, start, end };
+      const fullCommand = step.command?.trim() ?? "";
+      const command = fullCommand.split("\n", 1)[0];
+      const progressText = labels.progress(text).trim();
+      const span: TraceSpan = { id, parentId: "turn", name: progressText, kind: "tool", failed, start, end };
       if (failed && step.error) span.error = step.error;
       if (step.recipientAgentIds?.length) {
         span.kind = "handoff";
         span.name = labels.message(labels.agentNames(step.recipientAgentIds));
+        if (progressText) span.body = progressText;
       } else if (subagent !== undefined) {
         span.kind = "handoff";
         span.name = labels.subagent(subagent);
       } else if (command) {
         span.icon = "command";
         span.name = command;
+        const body = toolBody(progressText, fullCommand);
+        if (body) span.body = body;
+      } else if (progressText) {
+        span.body = progressText;
       }
       spans.push(span);
     } else {
@@ -110,6 +129,7 @@ function storedSpans(
         id: step.id,
         parentId: "turn",
         name: labels.answer,
+        ...(answerBody ? { body: answerBody } : {}),
         kind: "model",
         icon: "text",
         failed,
@@ -126,20 +146,24 @@ function guessedSpans(timed: readonly TimedStep[], lastEnd: number, labels: Trac
   for (const [index, { step, at }] of timed.entries()) {
     const end = Math.max(at, timed[index + 1]?.at ?? lastEnd);
     if (step.kind === "thinking") {
+      const fullThought = step.text.trim();
       spans.push({
         id: step.id,
         parentId: "turn",
         name: thoughtTitle(step.text),
+        ...(fullThought ? { body: fullThought } : {}),
         kind: "model",
         icon: "thinking",
         start: at,
         end,
       });
     } else if (step.kind === "progress") {
+      const progressText = labels.progress(step.text).trim();
       const span: TraceSpan = {
         id: step.id,
         parentId: "turn",
-        name: labels.progress(step.text),
+        name: progressText,
+        ...(progressText ? { body: progressText } : {}),
         kind: "tool",
         start: at,
         end,
@@ -170,6 +194,7 @@ export function createTurnSteps(deps: {
     const memory = new Map<string, AgentMessage>();
     const subagents = new Map<string, AgentMessage>();
     const answers = new Map<string, string>();
+    const answerBodies = new Map<string, string>();
     const silent = new Set<string>();
     const answerTimes = new Map<string, string>();
     const startTimes = new Map<string, string>();
@@ -190,6 +215,7 @@ export function createTurnSteps(deps: {
       else if (message.kind === "subagents") subagents.set(turnId, message);
       else if (isTurnAnswer(message) && !answers.has(turnId)) {
         answers.set(turnId, message.id);
+        if (message.body.trim()) answerBodies.set(turnId, message.body.trim());
         if (message.createdAt) answerTimes.set(turnId, message.createdAt);
       } else if (silentAgentAnswer(message)) silent.add(turnId);
     }
@@ -198,7 +224,19 @@ export function createTurnSteps(deps: {
     const lines = deps.lines() ?? {};
     for (const turnId of lists.keys())
       if (!thinking.has(turnId) && !memory.has(turnId) && !lines[turnId] && !traces.has(turnId)) lists.delete(turnId);
-    return { thinking, memory, subagents, answers, silent, answerTimes, startTimes, traces, sent, replies };
+    return {
+      thinking,
+      memory,
+      subagents,
+      answers,
+      answerBodies,
+      silent,
+      answerTimes,
+      startTimes,
+      traces,
+      sent,
+      replies,
+    };
   });
 
   function timedSteps(turnId: string): TimedStep[] {
@@ -309,8 +347,9 @@ export function createTurnSteps(deps: {
       const turnId = messageId === undefined ? undefined : turnOfAnswer().get(messageId);
       const turn = turnId === undefined ? undefined : turnBounds(turnId);
       if (!turnId || !turn) return [];
-      const { sent, replies } = sources();
+      const { sent, replies, memory, answerBodies } = sources();
       const { timed, stored, ran, answerAt, turnStart, turnEnd } = turn;
+      const answerBody = answerBodies.get(turnId);
       const spans: TraceSpan[] = [
         {
           id: "turn",
@@ -330,8 +369,37 @@ export function createTurnSteps(deps: {
         },
       ];
       const titles = new Map(ran.map(({ subagent }) => [subagent.id, subagent.title]));
-      if (stored) spans.push(...storedSpans(stored, timed, turnEnd, titles, labels));
+      if (stored) spans.push(...storedSpans(stored, timed, turnEnd, titles, answerBody, labels));
       else spans.push(...guessedSpans(timed, Number.isFinite(answerAt) ? answerAt : turnEnd, labels));
+      const memoryMessage = memory.get(turnId);
+      if (memoryMessage) {
+        const parsedAt = Date.parse(memoryMessage.createdAt ?? "");
+        const memoryAt = Number.isFinite(parsedAt) ? Math.min(Math.max(parsedAt, turnStart), turnEnd) : turnEnd;
+        if (memoryMessage.memoryChanges?.length) {
+          spans.push({
+            id: `memory:${memoryMessage.id}`,
+            parentId: "turn",
+            name: labels.memorySummary(memoryMessage.memoryChanges),
+            body: memoryMessage.memoryChanges.map(labels.memoryItem).join("\n"),
+            kind: "tool",
+            icon: "thinking",
+            start: memoryAt,
+            end: memoryAt,
+          });
+        } else if (memoryMessage.body.trim()) {
+          const summary = labels.progress(memoryMessage.body).trim();
+          spans.push({
+            id: `memory:${memoryMessage.id}`,
+            parentId: "turn",
+            name: summary,
+            body: summary,
+            kind: "tool",
+            icon: "thinking",
+            start: memoryAt,
+            end: memoryAt,
+          });
+        }
+      }
       for (const { subagent, start, end } of ran) {
         if (!Number.isFinite(start)) continue;
         const running = subagent.status === "running" && !stored;

@@ -223,18 +223,10 @@ export function AgentStepsDisclosure(props: {
   const [traceOpenedAt, setTraceOpenedAt] = createSignal<number | null>(null);
   const [traceUsed, setTraceUsed] = createSignal(false);
   const open = () => props.list !== false && (choice() ?? props.defaultOpen);
-  const [focus, setFocus] = createSignal<{ id: string } | null>(null);
-  const isStep = (id: string) => props.steps.some((step) => step.id === id);
-  const canSelectSpan = (id: string) =>
-    (props.list !== false && isStep(id)) || (props.trace?.canSelectSpan?.(id) ?? false);
+  const canSelectSpan = (id: string) => props.trace?.canSelectSpan?.(id) ?? false;
   const selectSpan = (id: string) => {
     setTraceOpenedAt(null);
-    if (!isStep(id)) {
-      props.trace?.onSelectSpan?.(id);
-      return;
-    }
-    setChoice(true);
-    setFocus({ id });
+    props.trace?.onSelectSpan?.(id);
   };
   const opensTrace = () => props.trace !== undefined && !open();
   const expanded = () => {
@@ -255,7 +247,6 @@ export function AgentStepsDisclosure(props: {
       setTraceOpenedAt(Date.now());
       return;
     }
-    setFocus(null);
     setChoice(!open());
   };
   return (
@@ -302,7 +293,7 @@ export function AgentStepsDisclosure(props: {
       </Show>
       <Show when={open()}>
         <div class="agent-steps-panel">
-          <AgentStepList id={panelId} steps={props.steps} live={false} focus={focus()} />
+          <AgentStepList id={panelId} steps={props.steps} live={false} />
         </div>
       </Show>
     </div>
