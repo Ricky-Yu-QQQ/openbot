@@ -88,6 +88,7 @@ import { AGENT_MEMORIES_CAPABILITY } from "@openbot/contracts/team-protocol/agen
 import { AGENT_MEMORY_LIMIT_CAPABILITY } from "@openbot/contracts/team-protocol/agent-memory-limit-v1";
 import { AGENT_NEW_CHAT_CAPABILITY, AGENT_NEW_CHAT_ROUTES } from "@openbot/contracts/team-protocol/agent-new-chat-v1";
 import { AGENT_NOTIFICATION_LEVELS_CAPABILITY } from "@openbot/contracts/team-protocol/agent-notification-levels-v1";
+import { AGENT_OUTCOMES_CAPABILITY } from "@openbot/contracts/team-protocol/agent-outcomes-v1";
 import {
   AGENT_PLAN_CARD_CAPABILITY,
   AGENT_PLAN_CARD_ROUTES,
@@ -227,6 +228,13 @@ import { WORKSPACE_ONLY_PROCESS_LIMIT_CAPABILITY } from "@openbot/contracts/team
 import type { MobileTextKey } from "@openbot/i18n/mobile";
 import { sourceText } from "@openbot/i18n/source";
 import { readHostAnalytics } from "@openbot/team-client";
+import {
+  createAgentOutcome,
+  deleteAgentOutcome,
+  readAgentOutcomeSummary,
+  readAgentOutcomes,
+  updateAgentOutcome,
+} from "@openbot/team-client/agent-outcomes";
 import { readPlanLimits } from "@openbot/team-client/plan-limits";
 import type { RemoteDownloadWatch, RemoteFileUpload, RemoteLargeDownload } from "@openbot/team-client/remote-peer";
 import { buildRoutineCalendar, type RoutineCalendarSource } from "@openbot/team-client/routine-calendar";
@@ -475,6 +483,11 @@ type HostRequestActions = Pick<
   | "createScopedMemory"
   | "updateScopedMemory"
   | "deleteScopedMemory"
+  | "loadAgentOutcomes"
+  | "loadAgentOutcomeSummary"
+  | "createAgentOutcome"
+  | "updateAgentOutcome"
+  | "deleteAgentOutcome"
   | "loadAgentRoutines"
   | "loadOnceAgentRoutines"
   | "loadRoutineCalendar"
@@ -746,6 +759,7 @@ export function createHostRequestChecks(capabilities: ServerCapabilities): HostR
   const has = (serverId: string, capability: string) => hasCapability(capabilities, serverId, capability);
   return {
     supportsScopedMemories: (serverId) => has(serverId, SCOPED_AGENT_MEMORIES_CAPABILITY),
+    supportsAgentOutcomes: (serverId) => has(serverId, AGENT_OUTCOMES_CAPABILITY),
     canSearchFiles: (serverId) => has(serverId, CONVERSATION_FILE_SEARCH_CAPABILITY),
     canUseTasks: (serverId) => has(serverId, AGENT_TASKS_CAPABILITY),
     canRunQueuedMessageAsTask: (serverId) =>
@@ -1382,6 +1396,13 @@ export function createHostRequestActions({
     createScopedMemory: (input, serverId) => runTeamRequest(createScopedMemory(memoryRequest(serverId), input)),
     updateScopedMemory: (input, serverId) => runTeamRequest(updateScopedMemory(memoryRequest(serverId), input)),
     deleteScopedMemory: (input, serverId) => runTeamRequest(deleteScopedMemory(memoryRequest(serverId), input)),
+    loadAgentOutcomes: (agentId, serverId) =>
+      runTeamRequest(readAgentOutcomes(memoryRequest(serverId), agentId, has(serverId, AGENT_OUTCOMES_CAPABILITY))),
+    loadAgentOutcomeSummary: (input, serverId) =>
+      runTeamRequest(readAgentOutcomeSummary(memoryRequest(serverId), input, has(serverId, AGENT_OUTCOMES_CAPABILITY))),
+    createAgentOutcome: (input, serverId) => runTeamRequest(createAgentOutcome(memoryRequest(serverId), input)),
+    updateAgentOutcome: (input, serverId) => runTeamRequest(updateAgentOutcome(memoryRequest(serverId), input)),
+    deleteAgentOutcome: (input, serverId) => runTeamRequest(deleteAgentOutcome(memoryRequest(serverId), input)),
     loadAgentRoutines: (agentId, serverId) =>
       request(
         "GET",

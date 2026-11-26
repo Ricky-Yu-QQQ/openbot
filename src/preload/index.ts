@@ -337,6 +337,11 @@ import {
   decodeWhatsAppOverviewReply,
 } from "./messaging-decoding";
 import {
+  decodeAgentOutcome,
+  decodeAgentOutcomeProgressSummaryOrNull,
+  decodeAgentOutcomesStateOrNull,
+} from "./outcome-decoding";
+import {
   decodePasswordManagerChange,
   decodePasswordManagerResponse,
   decodePasswordManagerResponses,
@@ -1431,6 +1436,13 @@ const openbotApi: OpenBotDesktopApi = {
       createScopedMemory: decodeScopedMemory,
       updateScopedMemory: decodeScopedMemory,
       deleteScopedMemory: decodeVoid,
+    }),
+    ...bridgeGroup(IPC_ENDPOINTS.agentOutcomes, {
+      listOutcomes: decodeAgentOutcomesStateOrNull,
+      createOutcome: decodeAgentOutcome,
+      updateOutcome: decodeAgentOutcome,
+      deleteOutcome: decodeVoid,
+      summarizeOutcomes: decodeAgentOutcomeProgressSummaryOrNull,
     }),
     ...bridgeGroup(IPC_ENDPOINTS.sharedTables, {
       listTables: decodeTables,

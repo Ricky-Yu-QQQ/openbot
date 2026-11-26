@@ -18,6 +18,7 @@ import {
 import { queryKeys } from "@/features/workspace/model/query-keys";
 import { useText } from "@/shared/lib/text";
 import { AgentFiles } from "./agent-files";
+import { AgentOutcomes } from "./agent-outcomes";
 import { MemoryEditor, RoutineEditor } from "./agent-record-editor";
 import { AgentRoutines } from "./agent-routines";
 import { AgentSkills, CreateSkillAction } from "./agent-skills";
@@ -97,7 +98,7 @@ export function AgentInformation({
 }: {
   agent: MobileAgent;
   available: boolean;
-  section: "usage" | "memories" | "routines" | "memory" | "routine" | "skills" | "files";
+  section: "usage" | "memories" | "routines" | "outcomes" | "memory" | "routine" | "skills" | "files";
 }) {
   useEffect(() => {
     if (section === "usage") mobileAnalytics.track("usage_viewed", { scope: "agent" });
@@ -297,6 +298,7 @@ export function AgentInformation({
           />
         </InformationSection>
       ) : null}
+      {section === "outcomes" ? <AgentOutcomes agent={agent} available={available} /> : null}
       {section === "skills" ? (
         <>
           {available && manageSkills ? <CreateSkillAction agent={agent} /> : null}

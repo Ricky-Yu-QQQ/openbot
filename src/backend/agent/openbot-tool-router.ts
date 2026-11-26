@@ -255,7 +255,15 @@ import {
   settingLinkSummary,
 } from "./setting-links";
 import { type AgentSidebar, handleSidebarTool, SIDEBAR_TOOL_NAMES } from "./sidebar-tools";
-import { LOCAL_SKILL_TOOL_DEFINITIONS, type LocalSkillTools, runLocalSkillTool } from "./skill-tools";
+import type { SkillActivationStore } from "./skill-activation-store";
+import { readAuthorizedSkill, searchAuthorizedSkills } from "./skill-discovery";
+import {
+  LOCAL_SKILL_TOOL_DEFINITIONS,
+  type LocalSkillTools,
+  runLocalSkillTool,
+  skillReadSchema,
+  skillSearchSchema,
+} from "./skill-tools";
 import { isDynamicToolCall } from "./thread-items";
 import { toolCallIdempotencyKey } from "./tool-call-idempotency";
 import {
@@ -509,6 +517,7 @@ export interface OpenBotToolRouterOptions {
   sidebarLayout: AgentSidebar | null;
   libraryFolders: AgentLibraryFolders | null;
   localSkillTools?: (() => LocalSkillTools) | undefined;
+  skillActivations?: SkillActivationStore | undefined;
   automaticSkillLearning?: (() => boolean) | undefined;
   routineFlowTools?: (() => RoutineFlowTools) | undefined;
   workflowTools?: (() => WorkflowTools) | undefined;
@@ -568,6 +577,7 @@ export class OpenBotToolRouter {
   readonly #sidebarLayout: AgentSidebar | null;
   readonly #libraryFolders: AgentLibraryFolders | null;
   readonly #localSkillTools: (() => LocalSkillTools) | undefined;
+  readonly #skillActivations: SkillActivationStore | null;
   readonly #automaticSkillLearning: () => boolean;
   readonly #routineFlowTools: (() => RoutineFlowTools) | undefined;
   readonly #workflowTools: (() => WorkflowTools) | undefined;
@@ -641,6 +651,7 @@ export class OpenBotToolRouter {
     this.#sidebarLayout = options.sidebarLayout;
     this.#libraryFolders = options.libraryFolders;
     this.#localSkillTools = options.localSkillTools;
+    this.#skillActivations = options.skillActivations ?? null;
     this.#automaticSkillLearning = options.automaticSkillLearning ?? (() => false);
     this.#routineFlowTools = options.routineFlowTools;
     this.#workflowTools = options.workflowTools;
@@ -1916,6 +1927,91 @@ export class OpenBotToolRouter {
   ) {
     const senderAgentId = this.#conversation.agentForThread(params.threadId);
     if (!senderAgentId) throw new Error("The sending OpenBot agent is unknown.");
+
+    if (params.tool === "skill_search" || params.tool === "skill_read") {
+      const reportFailure = (error: unknown) =>
+        Effect.sync(() => ({
+          success: false,
+          contentItems: [
+            { type: "inputText", text: redactText(error instanceof Error ? error.message : String(error)) },
+          ],
+        }));
+      return yield* Effect.gen({ self: this }, function* () {
+        const agent = this.#requireAgent(senderAgentId);
+        const executionThreadId = this.#conversation.publicThreadId(senderAgentId, params.threadId);
+        const session = this.#store.database.activeProviderSession(executionThreadId, agent.provider);
+        const sessionId = session?.id ?? executionThreadId;
+        const occurredAt = new Date().toISOString();
+        if (params.tool === "skill_search") {
+          const input = yield* Effect.try(() => skillSearchSchema.parse(params.arguments));
+          const found = yield* searchAuthorizedSkills(agent, input.query, input.limit ?? 8);
+          for (const item of found.skills) {
+            try {
+              this.#skillActivations?.record({
+                agentId: agent.id,
+                eventId: `match:${sessionId}:${params.turnId}:${params.callId}:${item.slug}`,
+                sessionId,
+                turnId: params.turnId,
+                provider: agent.provider,
+                stage: "match",
+                skillId: item.skillId,
+                slug: item.slug,
+                revision: item.revision,
+                origin: item.origin,
+                source: "mcp_search",
+                reason: item.reason,
+                occurredAt,
+              });
+            } catch {}
+          }
+          const result = openBotToolResult(found);
+          return {
+            ...result,
+            contentItems: result.contentItems.map((item) => ({ ...item, text: redactText(item.text) })),
+          };
+        }
+        const input = yield* Effect.try(() => skillReadSchema.parse(params.arguments));
+        const detail = yield* readAuthorizedSkill(agent, input);
+        try {
+          this.#skillActivations?.record({
+            agentId: agent.id,
+            eventId: `load:${sessionId}:${params.turnId}:${params.callId}:${detail.slug}`,
+            sessionId,
+            turnId: params.turnId,
+            provider: agent.provider,
+            stage: "load",
+            skillId: detail.skillId,
+            slug: detail.slug,
+            revision: detail.revision,
+            origin: detail.origin,
+            source: "mcp_read",
+            reason: null,
+            occurredAt,
+          });
+          this.#store.database.usage.recordSkillLoad({
+            agentId: agent.id,
+            sessionId,
+            turnId: params.turnId,
+            itemId: params.callId,
+            provider: agent.provider,
+            model: this.#store.database.usage.turnModel(agent.id, sessionId, params.turnId) ?? agent.model,
+            skill: detail.slug,
+            tokens: Math.ceil(Buffer.byteLength(detail.instructions, "utf8") / 4),
+            occurredAt,
+          });
+        } catch {
+          void 0;
+        }
+        const result = openBotToolResult(detail);
+        return {
+          ...result,
+          contentItems: result.contentItems.map((item) => ({ ...item, text: redactText(item.text) })),
+        };
+      }).pipe(
+        Effect.catch((failure) => reportFailure(failure.cause)),
+        Effect.catchDefect(reportFailure),
+      );
+    }
 
     if (LOCAL_SKILL_TOOL_DEFINITIONS.some((tool) => tool.name === params.tool)) {
       const reportFailure = (error: unknown) =>

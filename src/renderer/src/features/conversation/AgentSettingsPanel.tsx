@@ -1,5 +1,6 @@
 import {
   type AgentBrowserProfile,
+  type AgentOutcome,
   agentAutomationAllowed,
   agentNotificationLevelMap,
   type BrowserProfileSummary,
@@ -11,7 +12,18 @@ import {
   type TestRoutineInput,
   userAssignedSkills,
 } from "@openbot/contracts/ipc";
-import { Blocks, BookMarked, CalendarClock, FileText, Folder, Gauge, Puzzle, Table2, Upload } from "@openbot/ui";
+import {
+  Blocks,
+  BookMarked,
+  CalendarClock,
+  FileText,
+  Folder,
+  Gauge,
+  ListChecks,
+  Puzzle,
+  Table2,
+  Upload,
+} from "@openbot/ui";
 import { SettingsLinkGroup, SettingsLinkRow } from "@openbot/ui/components/SettingsPanel";
 import type { AgentProfile } from "@openbot/ui/data";
 import type { BrowserProfileSelectProfile } from "@openbot/ui/features/browser/BrowserProfileSelect";
@@ -43,11 +55,13 @@ import { type AgentFilesOptions, AgentFilesSettings } from "../files/AgentFilesS
 import { filesPort } from "../files/files-port";
 import { createStorageUsage } from "../files/storage-usage";
 import { AgentMemoriesSettings } from "./AgentMemoriesSettings";
+import { AgentOutcomesSettings } from "./AgentOutcomesSettings";
 import { AgentRoutinesSettings, type DetailLeaveGuard, type RoutineSelectionRequest } from "./AgentRoutinesSettings";
 import { AgentSkillsModal, type AgentSkillsMode, type SkillDetail } from "./AgentSkillsModal";
 import { conversationPort, type SharedTableCalls } from "./conversation-port";
 import type { AgentNotificationLevelCalls, ConversationRuntime } from "./conversation-runtime";
 import { type AgentMemoriesApi, agentMemoriesPort, type MemoriesPort, scopedMemoriesPort } from "./memories-port";
+import { type AgentOutcomesApi, agentOutcomesPort } from "./outcomes-port";
 import type { EventRoutinesApi } from "./routine-webhooks-api";
 import {
   type AgentRoutinesApi,
@@ -77,6 +91,7 @@ interface AgentSettingsPanelProps
   sessionSettingsEditable?: boolean;
   memoryLimit?: number | undefined;
   scopedMemoriesEditable?: boolean;
+  outcomesEditable?: boolean;
   adminCalls?: ConversationRuntime["admin"] | undefined;
   onPublish?: (() => void) | undefined;
   onOpenUsage?: ((trigger: HTMLButtonElement) => void) | undefined;
@@ -105,6 +120,8 @@ interface AgentSettingsPanelProps
   routineRunCommand?: ((input: TestRoutineInput) => Promise<string>) | undefined;
   routineResultsServerId?: string | RoutineResultsCalls | undefined;
   memoriesApi?: AgentMemoriesApi | undefined;
+  outcomesApi?: AgentOutcomesApi | undefined;
+  onOpenOutcomeNeedsUser?: ((outcome: AgentOutcome) => void) | undefined;
   onCreateSkill?: (() => void) | undefined;
   onTrySkill?: ((skill: SkillDetail) => void) | undefined;
   previewWorkspaceFile?: ((path: string) => Promise<FilePreview>) | undefined;
@@ -157,6 +174,7 @@ export default function AgentSettingsPanel(props: AgentSettingsPanelProps) {
   const [draft, setDraft] = createStore({
     tables: { count: 0, open: false },
     memories: { count: 0, open: false },
+    outcomes: { count: 0, open: false },
     routines: { count: 0, open: false },
     files: { open: false },
     instructions: { open: false },
@@ -220,6 +238,9 @@ export default function AgentSettingsPanel(props: AgentSettingsPanelProps) {
       : undefined,
   );
   const memoriesShown = () => !props.remoteClient || props.memoriesApi !== undefined;
+  const outcomesPort = createMemo(() => agentOutcomesPort(props.agent.id, props.skillsServerId, props.outcomesApi));
+  const outcomesShown = () =>
+    props.outcomesEditable === true && (!props.remoteClient || props.outcomesApi !== undefined);
   const routinesShown = () => !props.remoteClient || props.routines !== undefined;
   const legacyRoutinesPort = createMemo(() =>
     agentRoutinesPort(
@@ -312,21 +333,23 @@ export default function AgentSettingsPanel(props: AgentSettingsPanelProps) {
     () => ({
       agentId: currentAgentId(),
       remoteClient: untrack(() => props.remoteClient === true),
-      tablesVisible: untrack(() => props.tablesVisible !== false),
+      tables: untrack(() => props.tablesVisible !== false),
       memories: untrack(memoriesShown),
+      outcomes: untrack(outcomesShown),
       routines: untrack(routinesShown),
     }),
-    ({ agentId, remoteClient, tablesVisible, memories, routines }) => {
+    ({ agentId, remoteClient, tables, memories, outcomes, routines }) => {
       setDraft((state) => {
         state.tables.open = false;
         state.memories.open = false;
+        state.outcomes.open = false;
         state.routines.open = false;
         state.files.open = false;
         state.instructions.open = false;
         state.skills.open = false;
         state.skills.reopenAfterMarketplace = false;
       });
-      if (!remoteClient || tablesVisible) {
+      if (!remoteClient || tables) {
         void tableCalls()
           .listTables()
           .catch(() => [])
@@ -338,6 +361,7 @@ export default function AgentSettingsPanel(props: AgentSettingsPanelProps) {
       }
       void untrack(() => loadSkillsCount(agentId));
       if (memories) untrack(() => loadMemoriesCount(memoriesPort()));
+      if (outcomes) untrack(() => loadOutcomesCount(outcomesPort()));
       if (routines) untrack(() => loadRoutinesCount(routinesPort()));
     },
   );
@@ -345,17 +369,33 @@ export default function AgentSettingsPanel(props: AgentSettingsPanelProps) {
   createEffect(
     () => ({
       memories: memoriesShown() ? memoriesPort() : null,
+      outcomes: outcomesShown() ? outcomesPort() : null,
       routines: routinesShown() ? routinesPort() : null,
     }),
-    ({ memories, routines }) => {
+    ({ memories, outcomes, routines }) => {
       const stopMemories = memories?.subscribe(() => loadMemoriesCount(memories));
+      const stopOutcomes = outcomes?.subscribe(() => loadOutcomesCount(outcomes));
       const stopRoutines = routines?.subscribe(() => loadRoutinesCount(routines));
       return () => {
         stopMemories?.();
+        stopOutcomes?.();
         stopRoutines?.();
       };
     },
   );
+
+  function loadOutcomesCount(port: ReturnType<typeof agentOutcomesPort>): void {
+    void port
+      .read()
+      .catch(() => null)
+      .then((snapshot) => {
+        setDraft((state) => {
+          state.outcomes.count = snapshot
+            ? snapshot.outcomes.filter((outcome) => outcome.state === "active" || outcome.state === "needs_user").length
+            : 0;
+        });
+      });
+  }
 
   function loadMemoriesCount(port: MemoriesPort): void {
     void port
@@ -468,6 +508,7 @@ export default function AgentSettingsPanel(props: AgentSettingsPanelProps) {
     setDraft((state) => {
       state.instructions.open = detail === "instructions";
       state.memories.open = detail === "memories";
+      state.outcomes.open = false;
       state.skills.open = detail === "skills";
       state.routines.open = detail === "routines";
       state.files.open = false;
@@ -498,7 +539,9 @@ export default function AgentSettingsPanel(props: AgentSettingsPanelProps) {
           report: { operation: "settings", source: "action", cause_code: "unknown" },
         })
       }
-      detailOpen={draft.routines.open || draft.files.open || draft.memories.open || draft.instructions.open}
+      detailOpen={
+        draft.routines.open || draft.outcomes.open || draft.files.open || draft.memories.open || draft.instructions.open
+      }
       links={
         <>
           <Show when={sessionSettings()}>
@@ -581,8 +624,20 @@ export default function AgentSettingsPanel(props: AgentSettingsPanelProps) {
               </Show>
             </SettingsLinkGroup>
           </Show>
-          <Show when={routinesShown() || props.onOpenUsage || props.onOpenApps || props.onPublish}>
+          <Show when={outcomesShown() || routinesShown() || props.onOpenUsage || props.onOpenApps || props.onPublish}>
             <SettingsLinkGroup inset title={t("agentSettings.groups.does")}>
+              <Show when={outcomesShown()}>
+                <SettingsLinkRow
+                  icon={<ListChecks aria-hidden="true" />}
+                  label={t("agentSettings.links.outcomes")}
+                  value={t("agentSettings.links.outcomesCount", { count: draft.outcomes.count })}
+                  onClick={() =>
+                    setDraft((state) => {
+                      state.outcomes.open = true;
+                    })
+                  }
+                />
+              </Show>
               <Show when={routinesShown()}>
                 <SettingsLinkRow
                   icon={<CalendarClock aria-hidden="true" />}
@@ -652,6 +707,24 @@ export default function AgentSettingsPanel(props: AgentSettingsPanelProps) {
             onClose={props.onClose}
           />
         )}
+      </Show>
+      <Show when={outcomesShown()}>
+        <AgentOutcomesSettings
+          port={outcomesPort()}
+          open={draft.outcomes.open}
+          onBack={() =>
+            setDraft((state) => {
+              state.outcomes.open = false;
+            })
+          }
+          onClose={props.onClose}
+          onCountChange={(count) =>
+            setDraft((state) => {
+              state.outcomes.count = count;
+            })
+          }
+          onOpenNeedsUser={props.onOpenOutcomeNeedsUser}
+        />
       </Show>
       <Show when={draft.routines.open}>
         <div class="agent-routines-overlay">

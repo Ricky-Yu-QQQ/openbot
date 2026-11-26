@@ -4,10 +4,13 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import {
+  AGENT_OUTCOME_ACTIVE_LIMIT,
   type AgentAccessChange,
   type AgentAccessSnapshot,
   decodeAgentAccessSnapshot,
   decodeServerAuditLog,
+  isAgentOutcome,
+  isAgentOutcomeProgressSummary,
   isScopedAgentMemory,
   type ServerAuditLog,
 } from "@openbot/contracts/ipc";
@@ -25,6 +28,7 @@ import {
   agentAccessEvent,
 } from "@openbot/contracts/team-protocol/agent-access-v1";
 import { AGENT_MEMORY_INCLUSION_ROUTE } from "@openbot/contracts/team-protocol/agent-memories-v1";
+import { AGENT_OUTCOMES_CAPABILITY, AGENT_OUTCOMES_ROUTES } from "@openbot/contracts/team-protocol/agent-outcomes-v1";
 import { CHAT_COLORS_ROUTES } from "@openbot/contracts/team-protocol/chat-colors-v1";
 import { teamCapabilitiesForProtocol } from "@openbot/contracts/team-protocol/current";
 import {
@@ -42,6 +46,13 @@ import { TEAM_PROTOCOL_V7 } from "@openbot/contracts/team-protocol/v7";
 import { TEAM_PROTOCOL_V9 } from "@openbot/contracts/team-protocol/v9";
 import { TEAM_PROTOCOL_V10 } from "@openbot/contracts/team-protocol/v10";
 import { sourceText } from "@openbot/i18n/source";
+import {
+  createAgentOutcome,
+  deleteAgentOutcome,
+  readAgentOutcomeSummary,
+  readAgentOutcomes,
+  updateAgentOutcome,
+} from "@openbot/team-client/agent-outcomes";
 import { readScopedMemories } from "@openbot/team-client/scoped-agent-memories";
 import type { AgentMemoriesRequest } from "@openbot/team-client/team-api-requests";
 import { plugin } from "bun";
@@ -905,6 +916,232 @@ try {
       pagedMemories: paged.memories.length,
     };
   });
+
+  await step(
+    "agent outcomes: capability fallback, permission levels, active limit and optimistic concurrency",
+    async () => {
+      const { agentStore } = current();
+      const protocol = TEAM_PROTOCOL_V10;
+      const capabilities = [AGENT_OUTCOMES_CAPABILITY];
+      const routes = AGENT_OUTCOMES_ROUTES;
+      const supported = await call("GET", TEAM_API_ROUTES.compatibility, { protocol });
+      const older = await call("GET", TEAM_API_ROUTES.compatibility, { protocol: TEAM_PROTOCOL_V9 });
+      const advertised = record(supported.body, "V10 compatibility").capabilities;
+      const legacyCapabilities = record(older.body, "V9 compatibility").capabilities;
+      assert.ok(Array.isArray(advertised) && advertised.includes(AGENT_OUTCOMES_CAPABILITY));
+      assert.ok(Array.isArray(legacyCapabilities) && !legacyCapabilities.includes(AGENT_OUTCOMES_CAPABILITY));
+
+      const unsupported = await call("POST", routes.list, {
+        token: ownerToken,
+        body: { agentId: general },
+        protocol,
+        capabilities: [],
+      });
+      assert.equal(unsupported.status, 404);
+      const oldProtocol = await call("POST", routes.list, {
+        token: ownerToken,
+        body: { agentId: general },
+        protocol: TEAM_PROTOCOL_V9,
+        capabilities,
+      });
+      assert.equal(oldProtocol.status, 404);
+
+      const post = (path: string, body: unknown, token = ownerToken) =>
+        call("POST", path, { token, protocol, capabilities, body });
+      const requestFor =
+        (token: string): AgentMemoriesRequest<unknown> =>
+        (method, path, decode, body) =>
+          Effect.tryPromise({
+            try: async () => {
+              const response = await call(method, path, { token, protocol, capabilities, body });
+              assert.ok(response.status === 200 || response.status === 201, refusal(response.body));
+              return decode(response.body);
+            },
+            catch: (cause) => cause,
+          });
+
+      assert.equal(await Effect.runPromise(readAgentOutcomes(requestFor(ownerToken), general, false)), null);
+      assert.equal(
+        await Effect.runPromise(
+          readAgentOutcomeSummary(requestFor(ownerToken), { agentId: general, period: "daily" }, false),
+        ),
+        null,
+      );
+      const unsupportedSummary = await call("POST", routes.summary, {
+        token: ownerToken,
+        body: { agentId: general, period: "daily" },
+        protocol,
+        capabilities: [],
+      });
+      assert.equal(unsupportedSummary.status, 404);
+      const oldSummary = await call("POST", routes.summary, {
+        token: ownerToken,
+        body: { agentId: general, period: "daily" },
+        protocol: TEAM_PROTOCOL_V9,
+        capabilities,
+      });
+      assert.equal(oldSummary.status, 404);
+
+      const noneDenied = await post(routes.list, { agentId: legal }, setup.memberToken);
+      assert.equal(noneDenied.status, 404);
+      const noneSummaryDenied = await post(routes.summary, { agentId: legal, period: "daily" }, setup.memberToken);
+      assert.equal(noneSummaryDenied.status, 404);
+      const viewDenied = await post(routes.list, { agentId: ops }, setup.memberToken);
+      assert.equal(viewDenied.status, 403);
+      const viewSummaryDenied = await post(routes.summary, { agentId: ops, period: "daily" }, setup.memberToken);
+      assert.equal(viewSummaryDenied.status, 403);
+
+      const currentAccess = await readAccess(ownerToken);
+      const updatedAccess = await setAccess(ownerToken, {
+        revision: currentAccess.revision,
+        everyone: { ...currentAccess.everyone, [legal]: "none", [ops]: "chat" },
+        roles: currentAccess.roles ?? [],
+      });
+      assert.equal(updatedAccess.status, 200);
+      assert.equal(record(updatedAccess.body, "updated access").revision, currentAccess.revision + 1);
+
+      const chatList = await Effect.runPromise(readAgentOutcomes(requestFor(setup.memberToken), ops, true));
+      assert.ok(chatList && chatList.writable === false && chatList.limit === AGENT_OUTCOME_ACTIVE_LIMIT);
+      const chatSummary = await Effect.runPromise(
+        readAgentOutcomeSummary(
+          requestFor(setup.memberToken),
+          { agentId: ops, period: "weekly", timezone: "Asia/Shanghai" },
+          true,
+        ),
+      );
+      assert.ok(
+        chatSummary &&
+          isAgentOutcomeProgressSummary(chatSummary) &&
+          chatSummary.readOnly === true &&
+          chatSummary.agentId === ops &&
+          chatSummary.timezone === "Asia/Shanghai",
+      );
+      const invalidTimezoneSummary = await post(routes.summary, {
+        agentId: general,
+        period: "daily",
+        timezone: "Mars/Olympus",
+      });
+      assert.equal(invalidTimezoneSummary.status, 400);
+      const chatCreateDenied = await post(
+        routes.create,
+        { agentId: ops, title: "Member read only", aim: "Should fail for chat level" },
+        setup.memberToken,
+      );
+      assert.equal(chatCreateDenied.status, 403);
+
+      const outcomeProject = join(root, "outcome-project");
+      mkdirSync(outcomeProject, { recursive: true });
+      await runCauseEffect(agentStore.updateAgent({ agentId: general, additionalFolders: [outcomeProject] }));
+      const wrongProject = await post(routes.create, {
+        agentId: ops,
+        title: "Wrong project",
+        aim: "Cannot link another agent project folder",
+        projectId: "missing-project",
+      });
+      assert.equal(wrongProject.status, 400);
+
+      const first = await Effect.runPromise(
+        createAgentOutcome(requestFor(setup.memberToken), {
+          agentId: general,
+          title: "Ship weekly report",
+          aim: "Prepare Friday中文周报 and wait for review",
+          sourceKind: "manual",
+        }),
+      );
+      assert.ok(isAgentOutcome(first) && first.revision === 1 && first.state === "active");
+
+      const updated = await Effect.runPromise(
+        updateAgentOutcome(requestFor(setup.memberToken), {
+          agentId: general,
+          outcomeId: first.id,
+          expectedRevision: first.revision,
+          title: "Ship Friday report",
+        }),
+      );
+      assert.equal(updated.revision, 2);
+
+      const staleUpdate = await post(
+        routes.update,
+        {
+          agentId: general,
+          outcomeId: first.id,
+          expectedRevision: first.revision,
+          title: "Stale edit",
+        },
+        setup.memberToken,
+      );
+      assert.equal(staleUpdate.status, 409);
+
+      const createdIds: string[] = [];
+      for (let index = 1; index < AGENT_OUTCOME_ACTIVE_LIMIT; index += 1) {
+        const next = await Effect.runPromise(
+          createAgentOutcome(requestFor(ownerToken), {
+            agentId: general,
+            title: `Goal ${index}`,
+            aim: `Keep goal ${index} active`,
+          }),
+        );
+        createdIds.push(next.id);
+      }
+      const overLimit = await post(routes.create, {
+        agentId: general,
+        title: "Thirteenth goal",
+        aim: "Exceeds the 12 active limit",
+      });
+      assert.equal(overLimit.status, 409);
+
+      await Effect.runPromise(
+        updateAgentOutcome(requestFor(ownerToken), {
+          agentId: general,
+          outcomeId: updated.id,
+          expectedRevision: updated.revision,
+          state: "paused",
+        }),
+      );
+      const thirteenth = await Effect.runPromise(
+        createAgentOutcome(requestFor(ownerToken), {
+          agentId: general,
+          title: "Replacement goal",
+          aim: "Allowed after pausing one active goal",
+        }),
+      );
+      assert.equal(thirteenth.state, "active");
+
+      await Effect.runPromise(
+        deleteAgentOutcome(requestFor(ownerToken), {
+          agentId: general,
+          outcomeId: thirteenth.id,
+          expectedRevision: thirteenth.revision,
+        }),
+      );
+      const goneUpdate = await post(routes.update, {
+        agentId: general,
+        outcomeId: thirteenth.id,
+        expectedRevision: thirteenth.revision,
+        title: "Deleted",
+      });
+      assert.equal(goneUpdate.status, 404);
+
+      return {
+        unsupported: unsupported.status,
+        unsupportedSummary: unsupportedSummary.status,
+        oldProtocol: oldProtocol.status,
+        oldSummary: oldSummary.status,
+        noneDenied: noneDenied.status,
+        noneSummaryDenied: noneSummaryDenied.status,
+        viewDenied: viewDenied.status,
+        viewSummaryDenied: viewSummaryDenied.status,
+        chatWritable: chatList.writable,
+        chatSummaryReadOnly: chatSummary.readOnly,
+        invalidTimezoneSummary: invalidTimezoneSummary.status,
+        chatCreateDenied: chatCreateDenied.status,
+        staleConflict: staleUpdate.status,
+        overLimit: overLimit.status,
+        goneUpdate: goneUpdate.status,
+        cleanedIds: createdIds.length,
+      };
+    },
+  );
 
   report.passed = true;
 } finally {

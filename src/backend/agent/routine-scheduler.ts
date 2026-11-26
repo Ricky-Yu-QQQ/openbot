@@ -105,6 +105,7 @@ export interface RoutineHooks {
   waitThread(agentId: string, taskId: string): { taskId: string; threadId: string } | null;
   queueHold(agentId: string, taskId: string | null): string | null;
   routineDeleted(agentId: string, routineId: string): Effect.Effect<void>;
+  routineRunSettled?(run: RoutineRun): void;
 }
 
 const logger = createOpenBotLogger("routine-scheduler");
@@ -526,11 +527,13 @@ export class RoutineScheduler implements RoutineDueSource {
   ) {
     const runs = yield* routineStep(() => {
       const live = this.#routines.activeRuns(input.agentId, input.routineId).filter((run) => run.id === input.runId);
+      const updated: RoutineRun[] = [];
       for (const run of live) {
-        this.#transitionRunWithConversation(run, "cancelled");
+        updated.push(this.#transitionRunWithConversation(run, "cancelled"));
         if (run.deliveryId && this.#mailbox.getDelivery(run.deliveryId)?.delivery.status === "queued")
           this.#mailbox.cancelNow(input.agentId, run.deliveryId);
       }
+      for (const run of updated) this.#hooks.routineRunSettled?.(run);
       return live;
     });
     if (runs.length === 0) return;
@@ -917,8 +920,13 @@ export class RoutineScheduler implements RoutineDueSource {
     if (run.status === "needs-attention" && ["starting", "running"].includes(delivery.status)) return false;
     const error = status === "failed" ? failedRunReason(delivery.error, run) : delivery.error;
     if (run.status === status && run.error === error) return false;
-    if (status === "queued") this.#routines.updateRunStatus(run.id, status, error);
-    else this.#transitionRunWithConversation(run, status, error);
+    const next =
+      status === "queued"
+        ? this.#routines.updateRunStatus(run.id, status, error)
+        : this.#transitionRunWithConversation(run, status, error);
+    if (status === "succeeded" || status === "failed" || status === "cancelled") {
+      this.#hooks.routineRunSettled?.(next);
+    }
     return true;
   }
 

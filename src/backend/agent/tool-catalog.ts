@@ -1,4 +1,4 @@
-import type { AgentProviderId } from "@openbot/contracts/agent-providers";
+import { type AgentProviderId, agentProviderDescriptor } from "@openbot/contracts/agent-providers";
 import type { DynamicRecord } from "@openbot/contracts/runtime-values";
 import { sourceText } from "@openbot/i18n/source";
 import { z } from "zod";
@@ -41,6 +41,8 @@ const DIRECT_NAMES = new Set([
   "generate_image",
   "generate_video",
 ]);
+
+const SKILL_DISCOVERY_DIRECT_NAMES = new Set(["skill_search", "skill_read"]);
 
 const BROWSER_SCRIPT_TOOL = requireTool(`${OPENBOT_BROWSER_NAMESPACE}.run_script`);
 
@@ -115,9 +117,11 @@ const kimiCallShape = {
 const TOOL_SEARCH_DESCRIPTION =
   "Find built-in tools by keywords or qualified name: queries (array) or query. Returns short descriptions, default 5, max 10; the best matches also give inputSchema and guidance. Run found tools with tool_call, not directly. Describe others before use.";
 
-function toolDefinitions(catalog: typeof BUILTIN_TOOL_CATALOG) {
+function toolDefinitions(catalog: typeof BUILTIN_TOOL_CATALOG, includeSkillDiscovery = false) {
   return [
-    ...OPENBOT_TOOL_DEFINITIONS.filter((tool) => DIRECT_NAMES.has(tool.name)),
+    ...OPENBOT_TOOL_DEFINITIONS.filter(
+      (tool) => DIRECT_NAMES.has(tool.name) || (includeSkillDiscovery && SKILL_DISCOVERY_DIRECT_NAMES.has(tool.name)),
+    ),
     {
       name: "tool_search",
       description: `${TOOL_SEARCH_DESCRIPTION} Catalog: ${catalogNames(catalog)}`,
@@ -156,8 +160,12 @@ function dynamicTools(definitions: ReturnType<typeof toolDefinitions>) {
 
 const ALL_TOOL_DEFINITIONS = toolDefinitions(BUILTIN_TOOL_CATALOG);
 const OWN_WEB_SEARCH_TOOL_DEFINITIONS = toolDefinitions(OWN_WEB_SEARCH_CATALOG);
+const INSTRUCTIONS_ALL_TOOL_DEFINITIONS = toolDefinitions(BUILTIN_TOOL_CATALOG, true);
+const INSTRUCTIONS_OWN_WEB_SEARCH_TOOL_DEFINITIONS = toolDefinitions(OWN_WEB_SEARCH_CATALOG, true);
 const ALL_DYNAMIC_TOOLS = dynamicTools(ALL_TOOL_DEFINITIONS);
 const OWN_WEB_SEARCH_DYNAMIC_TOOLS = dynamicTools(OWN_WEB_SEARCH_TOOL_DEFINITIONS);
+const INSTRUCTIONS_ALL_DYNAMIC_TOOLS = dynamicTools(INSTRUCTIONS_ALL_TOOL_DEFINITIONS);
+const INSTRUCTIONS_OWN_WEB_SEARCH_DYNAMIC_TOOLS = dynamicTools(INSTRUCTIONS_OWN_WEB_SEARCH_TOOL_DEFINITIONS);
 const KIMI_DYNAMIC_TOOLS = dynamicTools(
   visibleToolDefinitions("kimi").map((definition) =>
     definition.name === "tool_call" ? { ...definition, shape: kimiCallShape } : definition,
@@ -192,7 +200,7 @@ const ANTIGRAVITY_DISCOVERY_TOOLS: DynamicToolNamespace["tools"] = [
   },
 ];
 
-const ANTIGRAVITY_DYNAMIC_TOOLS = dynamicTools(toolDefinitions(catalogFor("antigravity"))).map((namespace) =>
+const ANTIGRAVITY_DYNAMIC_TOOLS = dynamicTools(toolDefinitions(catalogFor("antigravity"), true)).map((namespace) =>
   namespace.name === OPENBOT_DYNAMIC_TOOLS.name
     ? {
         ...namespace,
@@ -208,13 +216,21 @@ export function toolCatalogNames(provider: AgentProviderId): string {
 }
 
 export function visibleToolDefinitions(provider: AgentProviderId) {
-  return OWN_WEB_SEARCH_PROVIDERS.has(provider) ? OWN_WEB_SEARCH_TOOL_DEFINITIONS : ALL_TOOL_DEFINITIONS;
+  const instructionsDiscovery = agentProviderDescriptor(provider).skillDiscoveryMode === "instructions";
+  if (OWN_WEB_SEARCH_PROVIDERS.has(provider)) {
+    return instructionsDiscovery ? INSTRUCTIONS_OWN_WEB_SEARCH_TOOL_DEFINITIONS : OWN_WEB_SEARCH_TOOL_DEFINITIONS;
+  }
+  return instructionsDiscovery ? INSTRUCTIONS_ALL_TOOL_DEFINITIONS : ALL_TOOL_DEFINITIONS;
 }
 
 export function visibleDynamicTools(provider: AgentProviderId) {
   if (provider === "kimi") return KIMI_DYNAMIC_TOOLS;
   if (provider === "antigravity") return ANTIGRAVITY_DYNAMIC_TOOLS;
-  return OWN_WEB_SEARCH_PROVIDERS.has(provider) ? OWN_WEB_SEARCH_DYNAMIC_TOOLS : ALL_DYNAMIC_TOOLS;
+  const instructionsDiscovery = agentProviderDescriptor(provider).skillDiscoveryMode === "instructions";
+  if (OWN_WEB_SEARCH_PROVIDERS.has(provider)) {
+    return instructionsDiscovery ? INSTRUCTIONS_OWN_WEB_SEARCH_DYNAMIC_TOOLS : OWN_WEB_SEARCH_DYNAMIC_TOOLS;
+  }
+  return instructionsDiscovery ? INSTRUCTIONS_ALL_DYNAMIC_TOOLS : ALL_DYNAMIC_TOOLS;
 }
 
 function mcpCatalogTools(catalog: typeof BUILTIN_TOOL_CATALOG): Map<string, DynamicToolNamespace["tools"][number]> {

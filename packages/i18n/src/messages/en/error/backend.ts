@@ -522,4 +522,9 @@ export const messages = defineMessages("error.backend", {
   "error.backend.taskRemoteUnsupported": "Tasks are only available for agents on this computer.",
   "error.backend.taskMessageFailed": "OpenBot could not send the message to the task. Try again later.",
   "error.backend.taskStartFailed": "OpenBot could not start the task. Do the work in this turn instead.",
+  "error.backend.outcomeConflict": "This goal changed elsewhere. Refresh and try again.",
+  "error.backend.outcomeGone": "This goal is no longer available.",
+  "error.backend.outcomeLimit": "This agent already has {count} active goals.",
+  "error.backend.outcomeProject": "This project folder is not linked to the agent.",
+  "error.backend.outcomeInvalid": "Give a short goal title and aim.",
 });

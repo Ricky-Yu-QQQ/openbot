@@ -88,7 +88,7 @@ export class AgentWaits {
     const inRun: string[] = [];
     const inRequestChats = new Map<string | null, string[]>();
     for (const wait of candidates) {
-      if (wait.wakeDeliveryId && this.#isPending(wait.wakeDeliveryId)) continue;
+      if (wait.wakeDeliveryId === deliveryId || (wait.wakeDeliveryId && this.#isPending(wait.wakeDeliveryId))) continue;
       const requestChat = this.#requestChatOf(wait);
       if (requestChat === undefined || requestChat === runTaskId) inRun.push(wait.id);
       else inRequestChats.set(requestChat, [...(inRequestChats.get(requestChat) ?? []), wait.id]);

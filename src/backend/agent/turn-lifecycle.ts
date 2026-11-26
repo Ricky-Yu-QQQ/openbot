@@ -107,7 +107,8 @@ import {
   teammateRequest,
   writesNoAnswer,
 } from "./routine-quiet-runs";
-import { type SkillLoad, skillLoads, skillLoadTokens } from "./skill-loads";
+import type { SkillActivationStore } from "./skill-activation-store";
+import { resolveSkillLoadIdentity, type SkillLoad, skillLoads } from "./skill-loads";
 import {
   endCodexChild,
   foldCodexChildItem,
@@ -301,6 +302,15 @@ export interface TurnHooks {
     answer: ConversationSnapshot["messages"][number],
     paths: string[],
   ): Effect.Effect<void>;
+  visibleReplyDelivered?(input: {
+    agentId: string;
+    threadId: string;
+    taskId: string | null;
+    routineId: string | null;
+    messageId: string;
+    text: string;
+    occurredAt: string;
+  }): void;
 }
 
 export interface DeliveryStart {
@@ -352,6 +362,7 @@ export interface TurnLifecycleOptions {
   deltas: DeltaBuffer;
   usageLimits: UsageLimitGate;
   planContinuation: PlanContinuation;
+  skillActivations?: SkillActivationStore | undefined;
   hooks: TurnHooks;
 }
 
@@ -370,6 +381,7 @@ export class TurnLifecycle {
   readonly #deltas: DeltaBuffer;
   readonly #usageLimits: UsageLimitGate;
   readonly #planContinuation: PlanContinuation;
+  readonly #skillActivations: SkillActivationStore | null;
   readonly #hooks: TurnHooks;
   readonly fileHistory = new ThreadFileHistory();
   readonly #failedTurns = new Map<string, string>();
@@ -462,6 +474,7 @@ export class TurnLifecycle {
     this.#deltas = options.deltas;
     this.#usageLimits = options.usageLimits;
     this.#planContinuation = options.planContinuation;
+    this.#skillActivations = options.skillActivations ?? null;
     this.#hooks = options.hooks;
     this.#mailbox.useTaskRunsInProvider((agentId, taskId) => this.#taskRunsInProvider(agentId, taskId));
   }
@@ -1578,6 +1591,22 @@ export class TurnLifecycle {
             ),
           ),
         );
+        if (status === "completed") {
+          const settledSession = this.#usageSession(agentId, threadId, source);
+          if (settledSession) {
+            try {
+              this.#skillActivations?.recordSettledTurn({
+                agentId,
+                sessionId: settledSession.session.id,
+                turnId,
+                provider: settledSession.session.provider,
+                occurredAt: new Date().toISOString(),
+              });
+            } catch {
+              logger.warn("Skill activation verification audit could not be saved.", { agentId, turnId });
+            }
+          }
+        }
         return;
       }
       case "thread/tokenUsage/updated": {
@@ -2808,6 +2837,18 @@ export class TurnLifecycle {
           text: failure,
         });
       this.#conversation.emitConversation(snapshot, "turn.completed", { turnId, status: outcome });
+      if (outcome === "completed" && !quiet && !continuation && !markerAnswer && latestAssistant !== undefined) {
+        const routineId = deliveries.find(({ delivery }) => delivery.sender.kind === "routine")?.delivery.sender;
+        this.#hooks.visibleReplyDelivered?.({
+          agentId,
+          threadId: publicThreadId,
+          taskId: laneTaskId,
+          routineId: routineId?.kind === "routine" ? routineId.routineId : null,
+          messageId: latestAssistant.id,
+          text: latestAssistant.text,
+          occurredAt: latestAssistant.createdAt,
+        });
+      }
       if (deliveries.length > 0) {
         try {
           this.#mailboxSync.emitQueue(agentId);
@@ -3378,15 +3419,16 @@ export class TurnLifecycle {
   ) {
     const found = this.#usageSession(agentId, threadId, source);
     if (!found) return;
-    const sizes: (number | null)[] = [];
-    for (const load of loads)
-      sizes.push(
-        yield* skillLoadTokens(load, {
+    const resolved = [];
+    for (const load of loads) {
+      resolved.push(
+        yield* resolveSkillLoadIdentity(load, {
           cwd,
           workspace: found.agent.workspacePath ?? null,
           provider: found.session.provider,
         }),
       );
+    }
     const owner = this.#usageSession(agentId, threadId, source);
     if (!owner) return;
     const { agent, session } = owner;
@@ -3394,7 +3436,8 @@ export class TurnLifecycle {
     const model = usage.turnModel(agent.id, session.id, turnId) ?? agent.model;
     const occurredAt = new Date().toISOString();
     try {
-      for (const [index, load] of loads.entries())
+      for (const [index, load] of loads.entries()) {
+        const identity = resolved[index];
         usage.recordSkillLoad({
           agentId: agent.id,
           sessionId: session.id,
@@ -3403,9 +3446,25 @@ export class TurnLifecycle {
           provider: session.provider,
           model,
           skill: load.skill,
-          tokens: sizes[index] ?? null,
+          tokens: identity?.tokens ?? null,
           occurredAt,
         });
+        this.#skillActivations?.record({
+          agentId: agent.id,
+          eventId: `load:${session.id}:${itemId}:${load.skill}`,
+          sessionId: session.id,
+          turnId,
+          provider: session.provider,
+          stage: "load",
+          skillId: identity?.skillId ?? null,
+          slug: load.skill,
+          revision: identity?.revision ?? null,
+          origin: identity?.origin ?? "unknown",
+          source: load.path !== null ? "native_read" : "tool_skill",
+          reason: null,
+          occurredAt,
+        });
+      }
     } catch {
       this.#hooks.emitError("usage_collection_failed", new Error("Usage data could not be saved."), agentId);
     }

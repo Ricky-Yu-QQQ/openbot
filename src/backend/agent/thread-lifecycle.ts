@@ -21,7 +21,13 @@ import { type DynamicRecord, isDynamicRecord } from "@openbot/contracts/runtime-
 import { sourceText } from "@openbot/i18n/source";
 import { createOpenBotLogger } from "@openbot/logging";
 import { Deferred, Effect, Result, Schema, Semaphore } from "effect";
-import { type AgentClient, type AgentProvider, ProviderStoppedError } from "../agent-client";
+import {
+  type AgentClient,
+  type AgentProvider,
+  clientInstructionChannel,
+  clientSkillDiscoveryMode,
+  ProviderStoppedError,
+} from "../agent-client";
 import type { AgentStore } from "../agent-store";
 import type { ProviderSession } from "../database/provider-sessions";
 import { causeHelpers } from "../effect-boundary";
@@ -64,6 +70,7 @@ import { agentNamesById } from "./delivery-content";
 import {
   developerInstructions,
   memoryContext,
+  promptPrefixSafetyAnchor,
   type SectionTeammates,
   type VaultContents,
 } from "./developer-instructions";
@@ -185,6 +192,7 @@ export interface ThreadLifecycleOptions {
   importedHistory?: (threadId: string) => boolean;
   routineThread?: (threadId: string) => boolean;
   asksFirst?: (agentId: string) => boolean;
+  activeOutcomes?: (agentId: string) => readonly string[];
 }
 
 export class ThreadLifecycle {
@@ -221,6 +229,7 @@ export class ThreadLifecycle {
   readonly #importedHistory: (threadId: string) => boolean;
   readonly #routineThread: (threadId: string) => boolean;
   readonly #asksFirst: (agentId: string) => boolean;
+  readonly #activeOutcomes: (agentId: string) => readonly string[];
   readonly #pendingHandoffs = new Map<string, string>();
   readonly #givenTurnContext = new Map<string, string>();
   readonly #handoffWrites = Semaphore.makeUnsafe(1);
@@ -266,6 +275,7 @@ export class ThreadLifecycle {
     this.#importedHistory = options.importedHistory ?? (() => false);
     this.#routineThread = options.routineThread ?? (() => false);
     this.#asksFirst = options.asksFirst ?? (() => false);
+    this.#activeOutcomes = options.activeOutcomes ?? (() => []);
   }
 
   approvalPolicy(agent: Pick<AgentSummary, "id" | "access">): CodexApprovalPolicy {
@@ -1221,6 +1231,7 @@ export class ThreadLifecycle {
       ...(client.provider === "antigravity" ? { toolCatalog: toolCatalogNames(client.provider) } : {}),
       instructionsFileName: instructionsFile.fileName,
       instructionsFile: instructionsFile.file,
+      activeOutcomes: this.#activeOutcomes(agent.id),
     };
     const instructions = developerInstructions(
       agent,
@@ -1238,11 +1249,15 @@ export class ThreadLifecycle {
           savedLogins: options.passwordVault,
           ...(options.instructionsFileInTurns ? { instructionsFile: options.instructionsFile } : {}),
           ...(options.responseStyle === "natural" && client.provider === "claude" ? { turnStyleReminder: true } : {}),
+          ...(clientInstructionChannel(client) === "prompt-prefix"
+            ? { safetyAnchor: promptPrefixSafetyAnchor(agent, this.#store.sharedRoot) }
+            : {}),
         }
       : { developerInstructions: instructions };
   }
 
   readonly #homeSkills = Effect.fn("ThreadLifecycle.homeSkills")(function* (agent: AgentSummary, client: AgentClient) {
+    if (clientSkillDiscoveryMode(client) === "instructions") return [];
     const descriptor = agentProviderDescriptor(client.provider);
     if (descriptor.homeSkills !== "instructions") return [];
     const read = new Set<string>();

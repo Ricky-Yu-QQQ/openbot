@@ -26,6 +26,10 @@ import type {
   AgentModelOption,
   AgentNewChatSettings,
   AgentNotificationLevelsSnapshot,
+  AgentOutcome,
+  AgentOutcomeProgressSummary,
+  AgentOutcomeSummaryInput,
+  AgentOutcomesState,
   AgentPlanCardSettings,
   AgentProviderId,
   AgentReasoningEffort,
@@ -62,10 +66,12 @@ import type {
   ConversationFileSearchPage,
   ConversationSearchPage,
   ConversationSnapshot,
+  CreateAgentOutcomeInput,
   CreateRoutineInput,
   CreateScopedMemoryInput,
   CreateWorkflowInput,
   DecideWorkflowStepInput,
+  DeleteAgentOutcomeInput,
   DeleteBrowserProxyInput,
   DeleteScopedMemoryInput,
   DraftAttachment,
@@ -175,6 +181,7 @@ import type {
   UpdateAgentHostSettingsInput,
   UpdateAgentInput,
   UpdateAgentNewChatInput,
+  UpdateAgentOutcomeInput,
   UpdateAgentPlanCardInput,
   UpdateAgentSpeedInput,
   UpdateAgentTaskLimitInput,
@@ -641,6 +648,15 @@ export interface MobileWorkspaceContextValue {
   createScopedMemory: (input: CreateScopedMemoryInput, serverId: string) => Promise<ScopedAgentMemory>;
   updateScopedMemory: (input: UpdateScopedMemoryInput, serverId: string) => Promise<ScopedAgentMemory>;
   deleteScopedMemory: (input: DeleteScopedMemoryInput, serverId: string) => Promise<void>;
+  supportsAgentOutcomes: (serverId: string) => boolean;
+  loadAgentOutcomes: (agentId: string, serverId: string) => Promise<AgentOutcomesState | null>;
+  loadAgentOutcomeSummary: (
+    input: AgentOutcomeSummaryInput,
+    serverId: string,
+  ) => Promise<AgentOutcomeProgressSummary | null>;
+  createAgentOutcome: (input: CreateAgentOutcomeInput, serverId: string) => Promise<AgentOutcome>;
+  updateAgentOutcome: (input: UpdateAgentOutcomeInput, serverId: string) => Promise<AgentOutcome>;
+  deleteAgentOutcome: (input: DeleteAgentOutcomeInput, serverId: string) => Promise<void>;
   loadAgentRoutines: (agentId: string, serverId: string) => Promise<Routine[]>;
   loadOnceAgentRoutines: (agentId: string, serverId: string) => Promise<Routine[]>;
   loadRoutineCalendar: (
@@ -863,6 +879,7 @@ interface McpSignInRelay {
 
 export type MobileWorkspaceCapabilityCheck =
   | "supportsScopedMemories"
+  | "supportsAgentOutcomes"
   | "browserViewSupport"
   | "canEditQueue"
   | "canReadModelSteering"

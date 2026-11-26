@@ -34,9 +34,11 @@ import { isBoolean, isDynamicRecord, isNumber, isOneOf, isString } from "@openbo
 import { sourceText } from "@openbot/i18n/source";
 import { Cache, Effect, Exit, Result, Schema, Semaphore } from "effect";
 import { parse as parseYaml } from "yaml";
+import { formatSkillMetadata } from "../backend/agent/skill-metadata";
 import type { AgentLifecycleFailed } from "../backend/agent-service";
 import { isHeldTargetError, writeFileAtomically } from "../backend/atomic-json-file";
 import { causeHelpers } from "../backend/effect-boundary";
+import { SKILL_METADATA_FILE } from "../backend/home-skills";
 import { toArrayBuffer } from "./agent-marketplace-service";
 import type { CentralAuthManager } from "./central-auth-manager";
 import type { GithubSkillSourceReader } from "./github-skill-source";
@@ -535,17 +537,27 @@ export class SkillMarketplaceService {
       }
       const receiptId = existing?.receiptId ?? randomUUID();
       const stayDisabled = existing?.enabled === false;
+      const sidecarOrigin = detail.id.startsWith("local-skill-") ? ("local" as const) : ("marketplace" as const);
       yield* replaceTargets(
-        [...folders].flatMap(([folder, folderFiles]) =>
-          (stayDisabled
-            ? [disabledDirectory(agent.workspacePath, folder)]
-            : targetDirectories(agent.workspacePath, folder)
+        [...folders].flatMap(([folder, folderFiles]) => {
+          const metaBytes = new TextEncoder().encode(
+            formatSkillMetadata({
+              skillId: detail.id,
+              slug: folder,
+              revision: detail.version,
+              origin: sidecarOrigin,
+            }),
+          );
+          return (
+            stayDisabled
+              ? [disabledDirectory(agent.workspacePath, folder)]
+              : targetDirectories(agent.workspacePath, folder)
           ).map((target) => ({
             target,
-            files: folderFiles,
+            files: { ...folderFiles, [SKILL_METADATA_FILE]: metaBytes },
             executable: new Set(Object.keys(executableFolders.get(folder) ?? {})),
-          })),
-        ),
+          }));
+        }),
       );
       for (const folder of existing ? entryFolders(existing) : [])
         if (!folders.has(folder)) yield* removeFolder(agent.workspacePath, folder, !stayDisabled);
@@ -1008,7 +1020,11 @@ const hasUnexpectedSkillFiles = Effect.fn("SkillMarketplace.checkFiles")(functio
         if (entry.isDirectory()) {
           if (isRuntimeCacheFolder(entry.name)) continue;
           if (yield* visit(path)) return true;
-        } else if (!entry.isFile() || (!(name in expected) && entry.name !== FINDER_METADATA_FILE)) return true;
+        } else if (
+          !entry.isFile() ||
+          (!(name in expected) && entry.name !== FINDER_METADATA_FILE && entry.name !== SKILL_METADATA_FILE)
+        )
+          return true;
       }
       return false;
     });

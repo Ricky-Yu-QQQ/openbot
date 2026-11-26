@@ -22,6 +22,7 @@ import Puzzle from "lucide-react-native/icons/puzzle";
 import ShieldCheck from "lucide-react-native/icons/shield-check";
 import SlidersHorizontal from "lucide-react-native/icons/sliders-horizontal";
 import Table2 from "lucide-react-native/icons/table-2";
+import Target from "lucide-react-native/icons/target";
 import Upload from "lucide-react-native/icons/upload";
 import { useCallback, useMemo, useRef, useState } from "react";
 import { Pressable, View } from "react-native";
@@ -101,6 +102,7 @@ type AgentPage =
   | "files"
   | "instructions"
   | "routines"
+  | "outcomes"
   | "tables"
   | "publish"
   | "runtime"
@@ -151,6 +153,7 @@ function AgentForm({
     updateAgent,
     setAgentAvatar,
     canManageSharedTables,
+    supportsAgentOutcomes,
     canPublishAgent,
     canStartNewChat,
     canDeleteChatHistory,
@@ -594,6 +597,19 @@ function AgentForm({
           </SettingsSection>
           <SettingsSection title={t("mobile.agent.groups.does")}>
             <AgentTasksRow agent={agent} />
+            {supportsAgentOutcomes(agent.serverId) ? (
+              <SettingsRow
+                leading={<RowIcon icon={Target} />}
+                onPress={() =>
+                  router.push({
+                    pathname: "/agent-info/[agentId]/outcomes",
+                    params: { agentId: agent.id, serverId: agent.serverId },
+                  })
+                }
+              >
+                <Typography.Paragraph>{t("mobile.agent.info.outcomes.title")}</Typography.Paragraph>
+              </SettingsRow>
+            ) : null}
             <SettingsRow
               leading={<RowIcon icon={CalendarClock} />}
               onPress={() =>

@@ -1,14 +1,24 @@
 import { stat } from "node:fs/promises";
-import { homedir } from "node:os";
-import { isAbsolute, join } from "node:path";
+import { dirname, isAbsolute, join } from "node:path";
 import { agentProviderDescriptor, isAgentProvider } from "@openbot/contracts/agent-providers";
 import { Effect, Option, Schema } from "effect";
-import { homeSkillRoot } from "../home-skills";
+import { homeSkillRoot, homeSkillTagId, resolvedHomeDirectory } from "../home-skills";
+import { isPathInside } from "../path-containment";
 import { getRecord, getString, isRecord } from "../protocol";
+import { type InstalledSkillOrigin, readSkillDirectoryMetadata, readWorkspaceSkillLockEntries } from "./skill-metadata";
 
 export interface SkillLoad {
   skill: string;
   path: string | null;
+}
+
+export interface SkillLoadIdentity {
+  readonly skillId: string | null;
+  readonly slug: string;
+  readonly revision: number | null;
+  readonly origin: InstalledSkillOrigin;
+  readonly path: string | null;
+  readonly tokens: number | null;
 }
 
 const SKILL_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u;
@@ -66,20 +76,104 @@ export interface SkillLoadPlace {
   provider: string;
 }
 
-export const skillLoadTokens = Effect.fn("SkillLoads.tokens")(function* (load: SkillLoad, place: SkillLoadPlace) {
+export const resolveSkillLoadIdentity = Effect.fn("SkillLoads.resolveIdentity")(function* (
+  load: SkillLoad,
+  place: SkillLoadPlace,
+): Effect.fn.Return<SkillLoadIdentity> {
   for (const file of skillFileCandidates(load, place)) {
     const info = yield* Effect.tryPromise({
       try: () => stat(file),
       catch: (cause) => new SkillFileUnreadable({ cause }),
     }).pipe(Effect.option);
-    if (Option.isSome(info) && info.value.isFile()) return Math.ceil(info.value.size / BYTES_PER_TOKEN);
+    if (Option.isNone(info) || !info.value.isFile()) continue;
+    const tokens = Math.ceil(info.value.size / BYTES_PER_TOKEN);
+    const meta = yield* readSkillDirectoryMetadata(dirname(file));
+    if (meta) {
+      return {
+        skillId: meta.skillId,
+        slug: load.skill,
+        revision: meta.revision,
+        origin: meta.origin,
+        path: file,
+        tokens,
+      };
+    }
+    if (place.workspace) {
+      const lockEntries = yield* readWorkspaceSkillLockEntries(place.workspace);
+      const locked = lockEntries.find((entry) => entry.slug === load.skill || entry.folders.includes(load.skill));
+      if (locked) {
+        return {
+          skillId: locked.skillId,
+          slug: load.skill,
+          revision: locked.version,
+          origin: locked.skillId.startsWith("local-skill-") ? "local" : "marketplace",
+          path: file,
+          tokens,
+        };
+      }
+      if (isPathInside(place.workspace, file)) {
+        return {
+          skillId: `workspace:${load.skill}`,
+          slug: load.skill,
+          revision: 1,
+          origin: "workspace",
+          path: file,
+          tokens,
+        };
+      }
+    }
+    if (isPathInside(homeSkillRoot(), file)) {
+      return {
+        skillId: homeSkillTagId(load.skill),
+        slug: load.skill,
+        revision: 1,
+        origin: "home",
+        path: file,
+        tokens,
+      };
+    }
+    return {
+      skillId: null,
+      slug: load.skill,
+      revision: null,
+      origin: "unknown",
+      path: file,
+      tokens,
+    };
   }
-  return null;
+
+  if (place.workspace) {
+    const lockEntries = yield* readWorkspaceSkillLockEntries(place.workspace);
+    const locked = lockEntries.find((entry) => entry.slug === load.skill || entry.folders.includes(load.skill));
+    if (locked) {
+      return {
+        skillId: locked.skillId,
+        slug: load.skill,
+        revision: locked.version,
+        origin: locked.skillId.startsWith("local-skill-") ? "local" : "marketplace",
+        path: load.path,
+        tokens: null,
+      };
+    }
+  }
+
+  return {
+    skillId: null,
+    slug: load.skill,
+    revision: null,
+    origin: "unknown",
+    path: load.path,
+    tokens: null,
+  };
+});
+
+export const skillLoadTokens = Effect.fn("SkillLoads.tokens")(function* (load: SkillLoad, place: SkillLoadPlace) {
+  return (yield* resolveSkillLoadIdentity(load, place)).tokens;
 });
 
 function skillFileCandidates(load: SkillLoad, place: SkillLoadPlace): string[] {
   if (load.path !== null) {
-    const path = load.path.startsWith("~/") ? join(homedir(), load.path.slice(2)) : load.path;
+    const path = load.path.startsWith("~/") ? join(resolvedHomeDirectory(), load.path.slice(2)) : load.path;
     if (isAbsolute(path)) return [path];
     const base = place.cwd ?? place.workspace;
     return base ? [join(base, path)] : [];
@@ -89,6 +183,6 @@ function skillFileCandidates(load: SkillLoad, place: SkillLoadPlace): string[] {
   return [
     ...(place.workspace ? folders.map((folder) => join(place.workspace ?? "", folder, load.skill, "SKILL.md")) : []),
     join(homeSkillRoot(), load.skill, "SKILL.md"),
-    join(homedir(), ".claude", "skills", load.skill, "SKILL.md"),
+    join(resolvedHomeDirectory(), ".claude", "skills", load.skill, "SKILL.md"),
   ];
 }

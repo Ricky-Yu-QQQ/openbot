@@ -22,6 +22,10 @@ import type {
   AgentMemorySelectionState,
   AgentModelId,
   AgentModelOption,
+  AgentOutcome,
+  AgentOutcomeProgressSummary,
+  AgentOutcomeSummaryInput,
+  AgentOutcomesState,
   AgentPendingRuntime,
   AgentReasoningEffort,
   AgentRuntimePrompt,
@@ -60,6 +64,7 @@ import type {
   ConversationWithReadState,
   CreateAgentInput,
   CreateAgentMemoryInput,
+  CreateAgentOutcomeInput,
   CreateChannelMemoryInput,
   CreateChannelRoutineInput,
   CreateRoutineInput,
@@ -67,6 +72,7 @@ import type {
   CustomProviderHarness,
   CustomProviderRestart,
   DeleteAgentMemoryInput,
+  DeleteAgentOutcomeInput,
   DeleteChannelMemoryInput,
   DeleteChannelRoutineInput,
   DeleteConversationMessageInput,
@@ -135,6 +141,7 @@ import type {
   TestRoutineInput,
   UpdateAgentInput,
   UpdateAgentMemoryInput,
+  UpdateAgentOutcomeInput,
   UpdateChannelMemoryInput,
   UpdateChannelRoutineInput,
   UpdateQueuedMessageInput,
@@ -206,6 +213,8 @@ import { workflowMediaCreditsOf, workflowMediaProvidersOf } from "@openbot/team-
 import { type CauseCode, classifyFailure, isCauseCode } from "@openbot/telemetry";
 import { Cause, Deferred, Effect, Exit, Fiber, Result, Schema, Scope, Semaphore } from "effect";
 import { AgentMemories } from "./agent/agent-memories";
+import { AgentOutcomeStore } from "./agent/agent-outcome-store";
+import { AgentOutcomes } from "./agent/agent-outcomes";
 import { AgentRemoval, AgentRemovalFailed } from "./agent/agent-removal";
 import { AgentSettingsRefused } from "./agent/agent-settings-refused";
 import type { ApprovalAutomationPolicy } from "./agent/approval-automation";
@@ -238,7 +247,9 @@ import { CustomEndpoints, toEndpointChangeFailed } from "./agent/custom-endpoint
 import { agentNamesById, displayMessageReferences, type TagReferenceSource } from "./agent/delivery-content";
 import { DeltaBuffer } from "./agent/delta-buffer";
 import type { SectionTeammates } from "./agent/developer-instructions";
+import { type DirectModelConfig, directModelConfigFromEnv } from "./agent/direct-model-generation";
 import { DrainScheduler } from "./agent/drain-scheduler";
+import { createDatabaseDreamHistorySource } from "./agent/dream-history-retrieval";
 import { DuplicationGate, toAgentDuplicationFailed } from "./agent/duplication-gate";
 import type { FailureContext, FailureSignal } from "./agent/failure-signal";
 import { FeedbackWithdrawal } from "./agent/feedback-withdrawal";
@@ -286,6 +297,7 @@ import {
   type McpServerOwnerHooks,
   OpenBotToolRouter,
 } from "./agent/openbot-tool-router";
+import { buildOutcomeProgressSummary } from "./agent/outcome-progress-summary";
 import { PlanContinuation } from "./agent/plan-continuation";
 import { ProfileClients } from "./agent/profile-clients";
 import {
@@ -314,6 +326,11 @@ import type { ScreenCaptureHost } from "./agent/screen-capture";
 import { SessionSettings } from "./agent/session-settings";
 import { SIDE_QUESTION_CHAT_MESSAGES, sideQuestionPrompt } from "./agent/side-question";
 import type { AgentSidebar } from "./agent/sidebar-tools";
+import {
+  type SkillActivationRecord,
+  type SkillActivationStage,
+  SkillActivationStore,
+} from "./agent/skill-activation-store";
 import type { SkillLearner } from "./agent/skill-learning";
 import type { LocalSkillTools } from "./agent/skill-tools";
 import {
@@ -458,6 +475,7 @@ export interface AgentServiceOptions {
   memoryDreamDebounceMs?: number;
   memoryDreamRetryDelayMs?: number;
   memoryDreamPollMs?: number;
+  memoryDreamDirectModel?: () => DirectModelConfig | null;
   finishCheck?: boolean;
   preferredProvider?: AgentProvider;
   preferredModel?: AgentModelId | null;
@@ -595,6 +613,7 @@ export class AgentService extends EventEmitter<AgentServiceEvents> {
   readonly #memoryDreams: MemoryDreams;
   readonly #waits: AgentWaits;
   readonly #tasks: AgentTasks;
+  readonly #outcomes: AgentOutcomes;
   readonly #history: AgentHistoryTransfer;
   readonly #messageDeletion: MessageDeletion;
   readonly #feedbackWithdrawal: FeedbackWithdrawal;
@@ -642,11 +661,13 @@ export class AgentService extends EventEmitter<AgentServiceEvents> {
   readonly #sidebarLayout: AgentSidebar | null;
   readonly #libraryFolders: AgentLibraryFolders | null;
   readonly #localSkillTools: (() => LocalSkillTools) | undefined;
+  readonly #skillActivations: SkillActivationStore;
   readonly #routineFlowTools: (() => RoutineFlowTools) | undefined;
   readonly #workflowTools: (() => WorkflowTools) | undefined;
   readonly #developmentDefaults: boolean;
   readonly #busyMessageMode: () => BusyMessageMode;
   readonly #defaultTaskLimit: () => number;
+  readonly #timezone: () => string;
   readonly #stoppedTurns = new Map<string, string>();
   readonly #failedStops = new Map<string, string>();
   readonly #steersAfterTurnStart = new Map<string, { agentId: string; taskId: string | null; threadId: string }>();
@@ -694,6 +715,7 @@ export class AgentService extends EventEmitter<AgentServiceEvents> {
     this.#developmentDefaults = developmentDefaults;
     this.#busyMessageMode = busyMessageMode;
     this.#defaultTaskLimit = () => hostTurnLimits?.agentTaskLimit() ?? AGENT_TASK_LIMIT_DEFAULT;
+    this.#timezone = options.timezone ?? localTimezone;
     this.#localSkillTools = localSkillTools;
     this.#routineFlowTools = routineFlowTools;
     this.#workflowTools = workflowTools;
@@ -750,6 +772,7 @@ export class AgentService extends EventEmitter<AgentServiceEvents> {
     });
     this.#mailbox = mailbox;
     this.#browser = browser;
+    this.#skillActivations = new SkillActivationStore(store.database);
     this.#prepareAgentWorkspace = prepareAgentWorkspace;
     this.#conversation = new ConversationRuntime(
       store,
@@ -793,6 +816,8 @@ export class AgentService extends EventEmitter<AgentServiceEvents> {
         fork: (work) => {
           Effect.runFork(work.pipe(Effect.forkIn(this.#scope, { startImmediately: true })));
         },
+        outcomeStopped: (agentId, taskId) => this.#outcomes.isTaskStoppedByOutcome(agentId, taskId),
+        taskSettled: (input) => this.#outcomes.recordTaskSettled(input),
       },
     });
     this.#messageDeletion = new MessageDeletion({
@@ -853,6 +878,28 @@ export class AgentService extends EventEmitter<AgentServiceEvents> {
       database: store.database,
       memories: this.#memories,
       memoryChanged: (agentId) => this.#memories.stateChanged(agentId),
+      scopedMemories: (agent) => {
+        try {
+          const state = this.#memories.listScoped(agent.id);
+          const projects = new Map(state.projects.map((project) => [project.id, project.name]));
+          return state.memories.map((memory) => ({
+            scope: memory.scope,
+            ...(memory.scope === "project" && projects.get(memory.projectId)
+              ? { projectName: projects.get(memory.projectId) }
+              : {}),
+            text: memory.text,
+          }));
+        } catch {
+          return [];
+        }
+      },
+      historySource: createDatabaseDreamHistorySource(store.database, (agentId, limit) =>
+        this.#tasks
+          .recent(agentId, null, limit)
+          .filter((task) => task.origin === "user" && task.routineId === null)
+          .map((task) => task.threadId),
+      ),
+      directModel: options.memoryDreamDirectModel ?? (() => directModelConfigFromEnv()),
       enabled: () => this.#memoryReview.running(),
       ...(options.userBrowsing ? { browsing: options.userBrowsing } : {}),
       ...(options.memoryDreamDebounceMs === undefined ? {} : { debounceMs: options.memoryDreamDebounceMs }),
@@ -955,7 +1002,29 @@ export class AgentService extends EventEmitter<AgentServiceEvents> {
             Effect.andThen(removeKey),
           );
         },
+        routineRunSettled: (run) =>
+          this.#outcomes.recordRoutineSettled({
+            agentId: run.agentId,
+            routineId: run.routineId,
+            runId: run.id,
+            status: run.status === "failed" ? "failed" : run.status === "cancelled" ? "cancelled" : "completed",
+            summary: run.error ?? run.routineName,
+            occurredAt: run.updatedAt,
+          }),
       },
+    });
+    this.#outcomes = new AgentOutcomes(new AgentOutcomeStore(store.database), {
+      requireKnownAgent: (agentId) => this.#conversation.requireKnownAgent(agentId),
+      tasks: (agentId) => this.#tasks.snapshot(agentId).tasks,
+      taskThreadId: (agentId, taskId) =>
+        this.#tasks.threadId(taskId) ??
+        (this.#tasks.has(agentId, taskId) ? this.#tasks.require(agentId, taskId).threadId : null),
+      routines: (agentId) => this.#routines.listFor(agentId),
+      routineThreadId: (agentId, routineId) => this.#tasks.threadOfRoutine(agentId, routineId)?.threadId ?? null,
+      waits: (agentId) => this.#waits.list(agentId).waits,
+      waitTaskId: (requestMessageId) => this.#mailbox.taskIdForDelivery(requestMessageId),
+      pendingAttention: (agentId) => this.#attention.pendingOutcomeAttention(agentId),
+      emit: (event) => this.#emit(event),
     });
     this.#hostedSites = new HostedSiteCoordinator({
       store,
@@ -1460,6 +1529,7 @@ export class AgentService extends EventEmitter<AgentServiceEvents> {
       ...(approvalAutomation === undefined
         ? {}
         : { asksFirst: (agentId: string) => !approvalAutomation.autoApproves(agentId) }),
+      activeOutcomes: (agentId) => this.#outcomes.activeSummaryLines(agentId),
       hooks: {
         logRecovery: (agentId, provider, outcome) =>
           logger.warn("Recovered an unavailable provider session.", { agentId, provider, outcome }),
@@ -2012,6 +2082,7 @@ export class AgentService extends EventEmitter<AgentServiceEvents> {
       deltas: this.#deltas,
       usageLimits: this.#usageLimits,
       planContinuation: this.#planContinuation,
+      skillActivations: this.#skillActivations,
       hooks: {
         emitFailure: (failure) => this.emit("failure", failure),
         emit: (event) => this.#emit(event),
@@ -2085,6 +2156,15 @@ export class AgentService extends EventEmitter<AgentServiceEvents> {
           ),
         taskReporting: (taskId) => this.#tasks.reporting(taskId),
         taskFailed: (taskId, message) => this.#tasks.failed(taskId, this.#mcp.redact(message)),
+        visibleReplyDelivered: (input) =>
+          this.#outcomes.recordDeliveredMessage({
+            agentId: input.agentId,
+            taskId: input.taskId,
+            routineId: input.routineId,
+            messageId: input.messageId,
+            summary: input.text,
+            occurredAt: input.occurredAt,
+          }),
       },
     });
     this.#removal = new AgentRemoval({
@@ -2184,6 +2264,7 @@ export class AgentService extends EventEmitter<AgentServiceEvents> {
       sidebarLayout: this.#sidebarLayout,
       libraryFolders: this.#libraryFolders,
       ...(this.#localSkillTools === undefined ? {} : { localSkillTools: this.#localSkillTools }),
+      skillActivations: this.#skillActivations,
       automaticSkillLearning: () => options.skillLearning?.() === "automatic",
       ...(this.#routineFlowTools === undefined ? {} : { routineFlowTools: this.#routineFlowTools }),
       ...(this.#workflowTools === undefined ? {} : { workflowTools: this.#workflowTools }),
@@ -2555,6 +2636,33 @@ export class AgentService extends EventEmitter<AgentServiceEvents> {
 
   deleteScopedMemory(input: DeleteScopedMemoryInput): void {
     this.#memories.deleteScoped(input);
+  }
+
+  listOutcomes(agentId: string, writable = true): AgentOutcomesState {
+    return this.#outcomes.list(agentId, writable);
+  }
+
+  createOutcome(input: CreateAgentOutcomeInput): AgentOutcome {
+    return this.#outcomes.create(input);
+  }
+
+  updateOutcome(input: UpdateAgentOutcomeInput): AgentOutcome {
+    return this.#outcomes.update(input);
+  }
+
+  deleteOutcome(input: DeleteAgentOutcomeInput): void {
+    this.#outcomes.delete(input);
+  }
+
+  summarizeOutcomes(input: AgentOutcomeSummaryInput): AgentOutcomeProgressSummary {
+    return buildOutcomeProgressSummary(
+      {
+        outcomes: this.#outcomes,
+        database: this.#store.database,
+        defaultTimezone: this.#timezone,
+      },
+      input,
+    );
   }
 
   getMemorySelection(agentId: string): AgentMemorySelectionState {
@@ -3135,6 +3243,13 @@ export class AgentService extends EventEmitter<AgentServiceEvents> {
     const saved = yield* this.#memoryReview.saveSuggestion(agent.id, null, input.messageId);
     return { saved };
   }).bind(this);
+
+  listSkillActivations(
+    agentId: string,
+    options?: { turnId?: string; stage?: SkillActivationStage; limit?: number },
+  ): SkillActivationRecord[] {
+    return this.#skillActivations.listForAgent(agentId, options);
+  }
 
   readonly #workflowModel = Effect.fn("AgentService.workflowModel")(function* (
     this: AgentService,

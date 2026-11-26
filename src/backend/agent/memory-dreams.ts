@@ -1,32 +1,30 @@
 import { randomUUID } from "node:crypto";
 import { AGENT_MEMORY_CONTEXT_BUDGET_BYTES } from "@openbot/contracts/agent-memory-context";
-import {
-  type AgentModelOption,
-  type AgentSummary,
-  agentMemoryEnabled,
-  type ConversationMessage,
-} from "@openbot/contracts/ipc";
+import { type AgentSummary, agentMemoryEnabled, type ConversationMessage } from "@openbot/contracts/ipc";
 import { createOpenBotLogger } from "@openbot/logging";
-import { Cause, Effect, Exit, Option, Queue, Result, Schedule, Schema, Scope } from "effect";
+import { Cause, Effect, Exit, Option, Queue, Result, Schedule, Scope } from "effect";
 import { withTransaction } from "../database/sqlite-transaction";
 import type { OpenBotDatabase } from "../openbot-database";
-import { extractJsonObject } from "../structured-output";
 import type { UserBrowsingLog } from "../user-browsing-log";
 import type { AgentMemories, MemoryReviewBase } from "./agent-memories";
-import { backgroundModel, withBackgroundEffort } from "./background-model";
+import { backgroundModel } from "./background-model";
+import type { DirectModelConfig } from "./direct-model-generation";
+import { type DreamHistoryExcerpt, type DreamHistorySource, retrieveDreamHistory } from "./dream-history-retrieval";
+import { MemoryDreamFailed, runDreamPass } from "./dream-runner";
+import { normalizeLexicalText } from "./lexical-search";
 import { memoryChangesMessage } from "./memory-changes-message";
 import {
-  DreamApproval,
-  DreamProposal,
+  budgetDreamExchanges,
+  type DreamContext,
+  type DreamOperation,
+  type DreamScopedMemory,
   dreamBrowsingEvidence,
-  dreamMemories,
-  dreamProposalPrompt,
-  dreamVerificationPrompt,
-  validDreamOperations,
+  selectDreamMemories,
+  selectDreamScopedMemories,
 } from "./memory-dream-prompt";
 import { MemoryDreamStore, type StoredDreamEvidence } from "./memory-dream-store";
 import type { MemoryReviewOptions } from "./memory-review";
-import { GenerationUsageLimitError, generateTextWithoutTools } from "./profile-generation";
+import { GenerationUsageLimitError, hasNativeToollessIsolation } from "./profile-generation";
 
 const logger = createOpenBotLogger("memory-dreams");
 const DEBOUNCE_MS = 15_000;
@@ -36,9 +34,7 @@ const ATTEMPT_TIMEOUT_MS = 90_000;
 const TEMPORAL_AGENTS_PER_POLL = 4;
 const EVIDENCE_SIDE_CHARACTERS = 8_000;
 
-class MemoryDreamFailed extends Schema.TaggedError<MemoryDreamFailed>()("MemoryDreamFailed", {
-  reason: Schema.Literals(["invalid-output", "rejected", "deferred"]),
-}) {}
+export { MemoryDreamFailed };
 
 export interface MemoryDreamsOptions
   extends Pick<
@@ -50,6 +46,9 @@ export interface MemoryDreamsOptions
   memoryChanged(agentId: string): void;
   appendSystemMessage(agentId: string, threadId: string | null, message: ConversationMessage): void;
   browsing?: Pick<UserBrowsingLog, "pending" | "reviewed" | "forgetAgent">;
+  scopedMemories?(agent: AgentSummary): readonly DreamScopedMemory[];
+  historySource?: DreamHistorySource;
+  directModel?: () => DirectModelConfig | null;
   enabled?(): boolean;
   debounceMs?: number;
   retryDelayMs?: number;
@@ -194,24 +193,63 @@ export class MemoryDreams {
     temporal: boolean,
   ) {
     const options = this.options;
-    if (!options.profileClients.hasSpare()) return yield* this.#reschedule(temporal);
-    const model = backgroundModel(agent, yield* options.models(agent).pipe(Effect.orElseSucceed(() => [])));
-    if (!model || !this.#eligible(agent.id)) return;
+    const directConfig = options.directModel?.() ?? null;
+    if (directConfig === null) {
+      if (!hasNativeToollessIsolation({ provider: agent.provider })) return;
+      if (!options.profileClients.hasSpare()) return yield* this.#reschedule(temporal);
+    }
+    const model = directConfig
+      ? null
+      : backgroundModel(agent, yield* options.models(agent).pipe(Effect.orElseSucceed(() => [])));
+    if (!directConfig && !model) return;
+    if (!this.#eligible(agent.id)) return;
     const entries = yield* Effect.try(() => this.#store.evidence(agent.id));
     const base = yield* Effect.try(() => options.memories.reviewBase(agent.id));
     if (entries.length === 0 && (!temporal || base.memories.length === 0)) return;
     const now = this.#now();
     const browsing = yield* options.browsing?.pending(agent.id) ?? Effect.succeed([]);
-    const context = {
+    const budgetedExchanges = budgetDreamExchanges(
+      entries.map(({ id, occurredAt, user, assistant }) => ({ id, occurredAt, user, assistant })),
+      options.redact,
+    );
+    const browsingEvidence = dreamBrowsingEvidence(browsing, options.redact);
+    const queryText = [
+      ...budgetedExchanges.flatMap((entry) => [entry.user, entry.assistant]),
+      ...browsingEvidence.map((step) => `${step.site} ${step.path}`),
+    ].join("\n");
+    const currentMemories = selectDreamMemories(base, queryText, options.redact);
+    const scopedMemories = selectDreamScopedMemories(options.scopedMemories?.(agent) ?? [], queryText, options.redact);
+    const initialHistory = options.historySource
+      ? retrieveDreamHistory({
+          agent,
+          source: options.historySource,
+          queryText,
+          excludeTexts: new Set(
+            budgetedExchanges.flatMap((entry) => [
+              normalizeLexicalText(entry.user),
+              normalizeLexicalText(entry.assistant),
+            ]),
+          ),
+          redact: options.redact,
+          maxExcerpts: 4,
+        })
+      : [];
+    const context: DreamContext = {
       today: new Date(now).toISOString().slice(0, 10),
-      currentMemories: dreamMemories(base, options.redact),
-      newEvidence: entries.map(({ id, occurredAt, user, assistant }) => ({
-        id,
-        occurredAt,
-        user: boundEvidence(options.redact(user)),
-        assistant: boundEvidence(options.redact(assistant)),
-      })),
-      browsingEvidence: dreamBrowsingEvidence(browsing, options.redact),
+      currentMemories,
+      ...(scopedMemories.length > 0 ? { scopedMemories } : {}),
+      newEvidence: budgetedExchanges,
+      ...(initialHistory.length > 0
+        ? {
+            historyEvidence: initialHistory.map(({ id, occurredAt, author, text }) => ({
+              id,
+              occurredAt,
+              author,
+              text,
+            })),
+          }
+        : {}),
+      browsingEvidence,
       budget: {
         memoryCount: base.memories.length,
         memoryLimit: base.limit,
@@ -220,14 +258,32 @@ export class MemoryDreams {
       },
       allowClock: temporal,
     };
-    const result = yield* this.#attempt(agent, model, entries, context).pipe(
+    const result = yield* runDreamPass({
+      agent,
+      base,
+      context,
+      initialHistory,
+      ...(options.historySource ? { historySource: options.historySource } : {}),
+      directConfig,
+      model,
+      profileClients: options.profileClients,
+      models: options.models,
+      createProfileClient: options.createProfileClient,
+      usageObserver: options.usageObserver,
+      redact: options.redact,
+      eligible: () => this.#eligible(agent.id),
+      checkEvidence: () => this.#checkEvidence(agent.id, entries),
+    }).pipe(
       Effect.timeout(ATTEMPT_TIMEOUT_MS),
       Effect.retry({
         times: 2,
         schedule: Schedule.exponential(options.retryDelayMs ?? RETRY_DELAY_MS),
         while: (failure) =>
           !(failure instanceof GenerationUsageLimitError) &&
-          !(failure instanceof MemoryDreamFailed && failure.reason === "deferred"),
+          !(
+            failure instanceof MemoryDreamFailed &&
+            (failure.reason === "deferred" || failure.reason === "unsupported-provider")
+          ),
       }),
       Effect.result,
     );
@@ -235,14 +291,18 @@ export class MemoryDreams {
     if (Result.isFailure(result)) {
       const failure = result.failure;
       if (failure instanceof GenerationUsageLimitError) return;
+      if (failure instanceof MemoryDreamFailed && failure.reason === "unsupported-provider") return;
       if (failure instanceof MemoryDreamFailed && failure.reason === "deferred")
         return yield* this.#reschedule(temporal);
       logger.debug("A memory review produced no accepted proposal.", {
         reason: failure instanceof MemoryDreamFailed ? failure.reason : "generation-failed",
       });
     }
-    const proposal = Result.isSuccess(result) ? result.success : [];
-    const commit = yield* Effect.try(() => this.#finish(agent.id, entries, base, proposal, now, temporal));
+    const proposal = Result.isSuccess(result) ? result.success.operations : [];
+    const historyEvidence = Result.isSuccess(result) ? result.success.historyEvidence : initialHistory;
+    const commit = yield* Effect.try(() =>
+      this.#finish(agent.id, entries, base, proposal, historyEvidence, now, temporal),
+    );
     if (commit.outcome === "stale") return yield* this.#reschedule(temporal);
     if (commit.changed)
       yield* Effect.try(() => options.memoryChanged(agent.id)).pipe(
@@ -257,71 +317,40 @@ export class MemoryDreams {
       );
   }).bind(this);
 
-  readonly #attempt = Effect.fn("MemoryDreams.attempt")(function* (
-    this: MemoryDreams,
-    agent: AgentSummary,
-    model: AgentModelOption,
-    evidence: readonly StoredDreamEvidence[],
-    context: Parameters<typeof dreamProposalPrompt>[0],
-  ) {
-    yield* this.#checkEvidence(agent.id, evidence);
-    const answer = yield* this.#generate(agent, model, dreamProposalPrompt(context));
-    const { operations } = yield* Effect.try(() => extractJsonObject(answer)).pipe(
-      Effect.andThen(DreamProposal),
-      Effect.mapError(() => new MemoryDreamFailed({ reason: "invalid-output" })),
-    );
-    if (!validDreamOperations(operations, context, this.options.redact))
-      return yield* new MemoryDreamFailed({ reason: "invalid-output" });
-    if (operations.length === 0) return operations;
-    yield* this.#checkEvidence(agent.id, evidence);
-    const review = yield* this.#generate(agent, model, dreamVerificationPrompt(context, operations));
-    yield* Effect.try(() => extractJsonObject(review)).pipe(
-      Effect.andThen(DreamApproval),
-      Effect.mapError(() => new MemoryDreamFailed({ reason: "rejected" })),
-    );
-    return operations;
-  }).bind(this);
-
   readonly #checkEvidence = Effect.fn("MemoryDreams.checkEvidence")(function* (
     this: MemoryDreams,
     agentId: string,
     evidence: readonly StoredDreamEvidence[],
   ) {
-    if (!(yield* Effect.try(() => this.#store.stillPending(agentId, evidence))))
+    if (
+      !(yield* Effect.try({
+        try: () => this.#store.stillPending(agentId, evidence),
+        catch: () => new MemoryDreamFailed({ reason: "deferred" }),
+      }))
+    )
       return yield* new MemoryDreamFailed({ reason: "deferred" });
-  }).bind(this);
-
-  readonly #generate = Effect.fn("MemoryDreams.generate")(function* (
-    this: MemoryDreams,
-    agent: AgentSummary,
-    model: AgentModelOption,
-    prompt: string,
-  ) {
-    const options = this.options;
-    if (!this.#eligible(agent.id) || !options.profileClients.hasSpare())
-      return yield* new MemoryDreamFailed({ reason: "deferred" });
-    const client = yield* Effect.try(() => options.createProfileClient(agent));
-    return yield* options.profileClients.run(client, (cancelled) =>
-      generateTextWithoutTools(
-        client,
-        withBackgroundEffort(model),
-        prompt,
-        cancelled,
-        options.usageObserver(agent, model),
-      ),
-    );
   }).bind(this);
 
   #finish(
     agentId: string,
     entries: readonly StoredDreamEvidence[],
     base: MemoryReviewBase,
-    proposal: Parameters<typeof validDreamOperations>[0],
+    proposal: readonly DreamOperation[],
+    historyEvidence: readonly DreamHistoryExcerpt[],
     now: number,
     temporal: boolean,
   ) {
     return withTransaction(this.options.database.connection, () => {
       if (!this.#store.stillPending(agentId, entries)) return { outcome: "stale" } as const;
+      const cited = new Set(proposal.flatMap((operation) => operation.sourceEvidenceIds));
+      const historySource = this.options.historySource;
+      if (historySource) {
+        for (const item of historyEvidence) {
+          if (cited.has(item.id) && !historySource.stillExists(agentId, item.threadId, item.messageId)) {
+            return { outcome: "stale" } as const;
+          }
+        }
+      }
       const turnId = `memory-dream-${randomUUID()}`;
       const { outcome, changes } =
         proposal.length === 0
@@ -338,8 +367,9 @@ export class MemoryDreams {
         entries,
         temporal || (outcome === "committed" && proposal.length > 0) ? now : undefined,
       );
-      const cited = new Set(proposal.flatMap((operation) => operation.sourceEvidenceIds));
-      const target = entries.findLast(({ id }) => cited.has(id));
+      const target =
+        entries.findLast(({ id }) => cited.has(id)) ??
+        (cited.size > 0 && historyEvidence.some(({ id }) => cited.has(id)) ? entries.at(-1) : undefined);
       const message =
         outcome === "committed" && target ? memoryChangesMessage(turnId, changes, this.options.redact) : null;
       return { outcome, message, target, changed: outcome === "committed" && changes.length > 0 };

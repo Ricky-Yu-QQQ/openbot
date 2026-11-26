@@ -24,6 +24,37 @@ const learnedFrom = z.enum(["repeat", "correction", "demonstration"]).optional()
 const createSkillToolSchema = createSkillSchema.extend({ learnedFrom });
 const reviseSkillToolSchema = reviseSkillSchema.extend({ learnedFrom });
 export const readSkillSchema = z.object({ skillId, revision: revision.optional() }).strict();
+const skillQuery = z.string().trim().min(1).max(200);
+export const skillSearchSchema = z
+  .object({
+    query: skillQuery,
+    limit: z.number().int().min(1).max(20).optional(),
+  })
+  .strict();
+export const skillReadSchema = z
+  .object({
+    skillId: z.string().trim().min(1).max(GITHUB_SKILL_ID_MAX_LENGTH).optional(),
+    slug: z.string().trim().min(1).max(128).optional(),
+    revision: revision.optional(),
+  })
+  .strict()
+  .refine((input) => input.skillId !== undefined || input.slug !== undefined, {
+    message: "Provide skillId or slug.",
+  });
+export const SKILL_DISCOVERY_TOOL_DEFINITIONS = [
+  {
+    name: "skill_search",
+    description:
+      "Search authorized workspace, managed, and visible user skills by name or task keywords before following a skill.",
+    shape: skillSearchSchema.shape,
+  },
+  {
+    name: "skill_read",
+    description:
+      "Load an authorized skill's full instructions and helper file list by skillId or slug (with optional exact revision).",
+    shape: skillReadSchema.shape,
+  },
+];
 const targetAgentId = z
   .string()
   .trim()

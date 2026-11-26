@@ -65,6 +65,7 @@ import {
   webAgentInstructionsApi,
   webAgentMemoriesApi,
   webAgentMemoryLimit,
+  webAgentOutcomesApi,
   webRoutineResultsCalls,
 } from "./web-agent-settings";
 import { createWebAttachmentMedia } from "./web-attachment-media";
@@ -308,6 +309,9 @@ export function createWebConversationRuntime(
   const agentMemories = adminRequest
     ? webAgentMemoriesApi(adminRequest, onHostEvent, (capability) => hasCapability?.(capability) === true)
     : undefined;
+  const agentOutcomes = adminRequest
+    ? webAgentOutcomesApi(adminRequest, onHostEvent, (capability) => hasCapability?.(capability) === true)
+    : undefined;
   const agentFolders = adminRequest ? webAgentFoldersApi(adminRequest) : undefined;
   const agentInstructions = adminRequest ? webAgentInstructionsApi(adminRequest) : undefined;
   const routineResults = adminRequest ? webRoutineResultsCalls(adminRequest) : undefined;
@@ -482,6 +486,7 @@ export function createWebConversationRuntime(
         });
     },
     agentMemories,
+    agentOutcomes,
     get agentFolders() {
       return administers(AGENT_FOLDERS_CAPABILITY) ? agentFolders : undefined;
     },

@@ -50,7 +50,7 @@ import {
   deleteSectionToolSchema,
   renameSectionToolSchema,
 } from "./agent/sidebar-tools";
-import { LOCAL_SKILL_TOOL_DEFINITIONS } from "./agent/skill-tools";
+import { LOCAL_SKILL_TOOL_DEFINITIONS, SKILL_DISCOVERY_TOOL_DEFINITIONS } from "./agent/skill-tools";
 import { readVideoToolShape } from "./agent/video-reader";
 import { CREATE_WEBHOOK_ROUTINE_TOOL, UPDATE_WEBHOOK_ROUTINE_TOOL } from "./agent/webhook-routine-tool";
 import {
@@ -287,6 +287,7 @@ export const OPENBOT_TOOL_DEFINITIONS: readonly OpenBotToolDefinition[] = [
   ...HISTORY_TOOL_DEFINITIONS,
   ...DATA_TOOL_DEFINITIONS,
   ...LOCAL_SKILL_TOOL_DEFINITIONS,
+  ...SKILL_DISCOVERY_TOOL_DEFINITIONS,
   ...ROUTINE_FLOW_TOOL_DEFINITIONS,
   ...WORKFLOW_TOOL_DEFINITIONS,
   WORKFLOW_ANSWER_TOOL_DEFINITION,

@@ -59,6 +59,10 @@ export function providerDisplayName(provider: AgentProviderRef, hostLabel?: stri
   return hostLabel?.trim() || provider;
 }
 
+export type ProviderInstructionChannel = "developer" | "system" | "prompt-prefix";
+export type ProviderToollessIsolation = "native" | "permission-denied" | "none";
+export type ProviderSkillDiscoveryMode = "native" | "plugin" | "instructions";
+
 export interface AgentProviderDescriptor {
   readonly id: AgentProviderId;
   readonly displayName: string;
@@ -78,6 +82,9 @@ export interface AgentProviderDescriptor {
   readonly mainlandChinaSignInSite?: string;
   readonly skillFolders: readonly [string, ...string[]];
   readonly homeSkills: "native" | "plugin" | "instructions";
+  readonly instructionChannel: ProviderInstructionChannel;
+  readonly toollessIsolation: ProviderToollessIsolation;
+  readonly skillDiscoveryMode: ProviderSkillDiscoveryMode;
   readonly workspaceInstructionFiles: readonly AgentInstructionFileName[];
   readonly workspaceEnforcement: "tool-sandbox" | "command-sandbox" | "confined-process";
   readonly steer: "native" | "deferred" | "reported";
@@ -104,6 +111,9 @@ const AGENT_PROVIDER_DESCRIPTOR_TABLE = {
     signInPageEnd: "callback",
     skillFolders: [".agents/skills"],
     homeSkills: "native",
+    instructionChannel: "developer",
+    toollessIsolation: "native",
+    skillDiscoveryMode: "native",
     workspaceInstructionFiles: ["AGENTS.md"],
     workspaceEnforcement: "command-sandbox",
     steer: "native",
@@ -129,6 +139,9 @@ const AGENT_PROVIDER_DESCRIPTOR_TABLE = {
     signInPageEnd: "callback",
     skillFolders: [".claude/skills"],
     homeSkills: "plugin",
+    instructionChannel: "system",
+    toollessIsolation: "native",
+    skillDiscoveryMode: "plugin",
     workspaceInstructionFiles: ["CLAUDE.md"],
     workspaceEnforcement: "tool-sandbox",
     steer: "native",
@@ -153,6 +166,9 @@ const AGENT_PROVIDER_DESCRIPTOR_TABLE = {
     signInPageEnd: "callback",
     skillFolders: [".agents/skills"],
     homeSkills: "native",
+    instructionChannel: "prompt-prefix",
+    toollessIsolation: "native",
+    skillDiscoveryMode: "native",
     workspaceInstructionFiles: [],
     workspaceEnforcement: "confined-process",
     steer: "native",
@@ -176,6 +192,9 @@ const AGENT_PROVIDER_DESCRIPTOR_TABLE = {
     signInPageEnd: "callback",
     skillFolders: [".opencode/skills", ".agents/skills", ".claude/skills"],
     homeSkills: "native",
+    instructionChannel: "prompt-prefix",
+    toollessIsolation: "permission-denied",
+    skillDiscoveryMode: "native",
     workspaceInstructionFiles: ["AGENTS.md"],
     workspaceEnforcement: "confined-process",
     steer: "reported",
@@ -200,6 +219,9 @@ const AGENT_PROVIDER_DESCRIPTOR_TABLE = {
     signInPageEnd: "callback",
     skillFolders: [".gemini/skills", ".agents/skills"],
     homeSkills: "instructions",
+    instructionChannel: "prompt-prefix",
+    toollessIsolation: "permission-denied",
+    skillDiscoveryMode: "instructions",
     workspaceInstructionFiles: [],
     workspaceEnforcement: "confined-process",
     steer: "native",
@@ -224,6 +246,9 @@ const AGENT_PROVIDER_DESCRIPTOR_TABLE = {
     signInPageEnd: "callback",
     skillFolders: [".cursor/skills", ".claude/skills", ".agents/skills"],
     homeSkills: "native",
+    instructionChannel: "prompt-prefix",
+    toollessIsolation: "permission-denied",
+    skillDiscoveryMode: "native",
     workspaceInstructionFiles: ["AGENTS.md", "CLAUDE.md"],
     workspaceEnforcement: "confined-process",
     steer: "deferred",
@@ -247,6 +272,9 @@ const AGENT_PROVIDER_DESCRIPTOR_TABLE = {
     signInPageEnd: "callback",
     skillFolders: [".cline/skills", ".clinerules/skills", ".agents/skills"],
     homeSkills: "native",
+    instructionChannel: "prompt-prefix",
+    toollessIsolation: "permission-denied",
+    skillDiscoveryMode: "native",
     workspaceInstructionFiles: ["AGENTS.md"],
     workspaceEnforcement: "confined-process",
     steer: "deferred",
@@ -271,6 +299,9 @@ const AGENT_PROVIDER_DESCRIPTOR_TABLE = {
     mainlandChinaSignInSite: "kimi.com",
     skillFolders: [".kimi/skills", ".claude/skills", ".codex/skills", ".agents/skills"],
     homeSkills: "native",
+    instructionChannel: "prompt-prefix",
+    toollessIsolation: "permission-denied",
+    skillDiscoveryMode: "native",
     workspaceInstructionFiles: ["AGENTS.md"],
     workspaceEnforcement: "confined-process",
     steer: "deferred",
@@ -294,6 +325,9 @@ const AGENT_PROVIDER_DESCRIPTOR_TABLE = {
     signInPageEnd: "callback",
     skillFolders: [".devin/skills", ".claude/skills", ".agents/skills"],
     homeSkills: "native",
+    instructionChannel: "prompt-prefix",
+    toollessIsolation: "permission-denied",
+    skillDiscoveryMode: "native",
     workspaceInstructionFiles: ["AGENTS.md", "CLAUDE.md"],
     workspaceEnforcement: "confined-process",
     steer: "native",
@@ -317,6 +351,9 @@ const AGENT_PROVIDER_DESCRIPTOR_TABLE = {
     signInPageEnd: "callback",
     skillFolders: [".github/skills", ".agents/skills", ".claude/skills"],
     homeSkills: "native",
+    instructionChannel: "prompt-prefix",
+    toollessIsolation: "permission-denied",
+    skillDiscoveryMode: "native",
     workspaceInstructionFiles: ["AGENTS.md", "CLAUDE.md"],
     workspaceEnforcement: "confined-process",
     steer: "deferred",
@@ -340,6 +377,9 @@ const AGENT_PROVIDER_DESCRIPTOR_TABLE = {
     signInPageEnd: "page",
     skillFolders: [".vibe/skills", ".agents/skills"],
     homeSkills: "native",
+    instructionChannel: "prompt-prefix",
+    toollessIsolation: "permission-denied",
+    skillDiscoveryMode: "native",
     workspaceInstructionFiles: ["AGENTS.md"],
     workspaceEnforcement: "confined-process",
     steer: "deferred",
@@ -363,6 +403,9 @@ const AGENT_PROVIDER_DESCRIPTOR_TABLE = {
     signInPageEnd: "callback",
     skillFolders: [".agents/skills"],
     homeSkills: "native",
+    instructionChannel: "system",
+    toollessIsolation: "native",
+    skillDiscoveryMode: "native",
     workspaceInstructionFiles: ["AGENTS.md", "CLAUDE.md"],
     workspaceEnforcement: "confined-process",
     steer: "native",
@@ -386,6 +429,9 @@ const AGENT_PROVIDER_DESCRIPTOR_TABLE = {
     signInPageEnd: "page",
     skillFolders: [".agents/skills"],
     homeSkills: "instructions",
+    instructionChannel: "system",
+    toollessIsolation: "none",
+    skillDiscoveryMode: "instructions",
     workspaceInstructionFiles: ["AGENTS.md"],
     workspaceEnforcement: "confined-process",
     steer: "native",
@@ -409,6 +455,9 @@ const AGENT_PROVIDER_DESCRIPTOR_TABLE = {
     signInPageEnd: "callback",
     skillFolders: [".agents/skills"],
     homeSkills: "native",
+    instructionChannel: "system",
+    toollessIsolation: "native",
+    skillDiscoveryMode: "native",
     workspaceInstructionFiles: ["AGENTS.md", "CLAUDE.md"],
     workspaceEnforcement: "confined-process",
     steer: "native",
@@ -432,6 +481,9 @@ const AGENT_PROVIDER_DESCRIPTOR_TABLE = {
     signInPageEnd: "callback",
     skillFolders: [".agents/skills"],
     homeSkills: "native",
+    instructionChannel: "system",
+    toollessIsolation: "native",
+    skillDiscoveryMode: "native",
     workspaceInstructionFiles: ["AGENTS.md", "CLAUDE.md"],
     workspaceEnforcement: "confined-process",
     steer: "native",
@@ -455,6 +507,9 @@ const AGENT_PROVIDER_DESCRIPTOR_TABLE = {
     signInPageEnd: "callback",
     skillFolders: [".agents/skills"],
     homeSkills: "native",
+    instructionChannel: "system",
+    toollessIsolation: "native",
+    skillDiscoveryMode: "native",
     workspaceInstructionFiles: ["AGENTS.md", "CLAUDE.md"],
     workspaceEnforcement: "confined-process",
     steer: "native",
@@ -478,6 +533,9 @@ const AGENT_PROVIDER_DESCRIPTOR_TABLE = {
     signInPageEnd: "page",
     skillFolders: [".agents/skills"],
     homeSkills: "instructions",
+    instructionChannel: "prompt-prefix",
+    toollessIsolation: "permission-denied",
+    skillDiscoveryMode: "instructions",
     workspaceInstructionFiles: ["AGENTS.md"],
     workspaceEnforcement: "confined-process",
     steer: "deferred",
@@ -501,6 +559,9 @@ const AGENT_PROVIDER_DESCRIPTOR_TABLE = {
     signInPageEnd: "callback",
     skillFolders: [".agents/skills"],
     homeSkills: "instructions",
+    instructionChannel: "prompt-prefix",
+    toollessIsolation: "permission-denied",
+    skillDiscoveryMode: "instructions",
     workspaceInstructionFiles: [],
     workspaceEnforcement: "confined-process",
     steer: "reported",
@@ -517,6 +578,10 @@ export const AGENT_PROVIDER_DESCRIPTORS: readonly AgentProviderDescriptor[] = AG
 
 export function agentProviderDescriptor(provider: AgentProviderId): AgentProviderDescriptor {
   return AGENT_PROVIDER_DESCRIPTOR_TABLE[provider];
+}
+
+export function providerSupportsToollessIsolation(provider: AgentProviderId): boolean {
+  return AGENT_PROVIDER_DESCRIPTOR_TABLE[provider].toollessIsolation === "native";
 }
 
 export function providerSteersTurns(provider: AgentProviderRef): boolean {

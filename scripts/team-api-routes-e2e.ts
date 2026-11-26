@@ -1663,6 +1663,11 @@ const fakeAgents: TeamApiAgents = {
   createScopedMemory: unused("createScopedMemory"),
   updateScopedMemory: unused("updateScopedMemory"),
   deleteScopedMemory: unused("deleteScopedMemory"),
+  listOutcomes: unused("listOutcomes"),
+  createOutcome: unused("createOutcome"),
+  updateOutcome: unused("updateOutcome"),
+  deleteOutcome: unused("deleteOutcome"),
+  summarizeOutcomes: unused("summarizeOutcomes"),
   listRoutines: (agentId) =>
     routineRecords
       .filter((routine) => routine.ownerId === agentId && routine.trigger.kind === "schedule")

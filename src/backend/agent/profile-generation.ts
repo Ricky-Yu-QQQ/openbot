@@ -12,6 +12,7 @@ import { sourceText } from "@openbot/i18n/source";
 import { createOpenBotLogger, toLogValue } from "@openbot/logging";
 import { Effect, Fiber, Result, Schema } from "effect";
 import type { AgentClient } from "../agent-client";
+import { clientToollessIsolation } from "../agent-client";
 import { causeHelpers } from "../effect-boundary";
 import {
   type AppServerNotification,
@@ -146,6 +147,10 @@ export const stopToolless = (client: AgentClient) =>
 
 export type ToollessMode = "text" | "webSearch" | "media";
 
+export function hasNativeToollessIsolation(client: Pick<AgentClient, "provider" | "toollessIsolation">): boolean {
+  return clientToollessIsolation(client) === "native";
+}
+
 const NO_TOOL_FEATURES = {
   shell_tool: false,
   unified_exec: false,
@@ -251,6 +256,11 @@ export const toollessTurn = Effect.fnUntraced(function* (
   images: readonly string[] = [],
   outputSchema: DynamicRecord | null = null,
 ) {
+  if (clientToollessIsolation(client) === "none") {
+    return yield* new ProfileGenerationFailed({
+      cause: new Error(`Provider ${client.provider} does not support toolless isolation.`),
+    });
+  }
   const provider: ProviderErrorText = { last: null };
   const structured = outputSchema !== null && client.structuredOutput === true;
   const instructions = structured ? STRUCTURED_INSTRUCTIONS : TURN_INSTRUCTIONS[mode];

@@ -71,6 +71,7 @@ export type AgentEvent =
   | { type: "usage-changed"; usage: AccountUsage }
   | { type: "agents-changed"; agents: ClientAgentSummary[] }
   | { type: "memories-changed"; agentId: string }
+  | { type: "outcomes-changed"; agentId: string }
   | { type: "routines-changed"; agentId: string }
   | { type: "skills-changed"; agentId: string }
   | { type: "routine-flows-changed"; agentId: string }
@@ -213,6 +214,8 @@ export function isAgentEvent(value: unknown): value is AgentEvent {
       );
     case "memories-changed":
       return isString(value.agentId) && value.agentId.length > 0 && value.agentId.length <= INPUT_LIMITS.identifier;
+    case "outcomes-changed":
+      return isIdentifier(value.agentId);
     case "routines-changed":
       return isString(value.agentId) && value.agentId.length > 0 && value.agentId.length <= INPUT_LIMITS.identifier;
     case "agent-session-settings-changed":

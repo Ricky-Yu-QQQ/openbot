@@ -500,6 +500,15 @@ import type {
   OnePasswordConnectorStatus,
   OnePasswordHostConnectInput,
 } from "./ipc-onepassword-connector";
+import type {
+  AgentOutcome,
+  AgentOutcomeProgressSummary,
+  AgentOutcomeSummaryInput,
+  AgentOutcomesState,
+  CreateAgentOutcomeInput,
+  DeleteAgentOutcomeInput,
+  UpdateAgentOutcomeInput,
+} from "./ipc-outcomes";
 import type { PasswordManagerConnectInput, PasswordManagerId, PasswordManagerStatus } from "./ipc-password-managers";
 import type { PromptCacheTtl, PromptCacheTtlSetting } from "./ipc-prompt-cache";
 import type {
@@ -1669,6 +1678,15 @@ export const IPC_ENDPOINTS = {
     updateScopedMemory: scopedRequest<UpdateScopedMemoryInput, ScopedAgentMemory>()("agent:update-scoped-memory"),
     deleteScopedMemory: scopedRequest<DeleteScopedMemoryInput, void>()("agent:delete-scoped-memory"),
   },
+  agentOutcomes: {
+    listOutcomes: scopedRequest<string, AgentOutcomesState | null>()("agent:list-outcomes"),
+    createOutcome: scopedRequest<CreateAgentOutcomeInput, AgentOutcome>()("agent:create-outcome"),
+    updateOutcome: scopedRequest<UpdateAgentOutcomeInput, AgentOutcome>()("agent:update-outcome"),
+    deleteOutcome: scopedRequest<DeleteAgentOutcomeInput, void>()("agent:delete-outcome"),
+    summarizeOutcomes: scopedRequest<AgentOutcomeSummaryInput, AgentOutcomeProgressSummary | null>()(
+      "agent:summarize-outcomes",
+    ),
+  },
   sharedTables: {
     listTables: scopedQuery<SharedTable[]>()("shared:list-tables"),
     deleteTable: scopedRequest<DeleteSharedTableInput, void>()("shared:delete-table"),
@@ -2135,6 +2153,7 @@ export const IPC_GROUP_PATHS = {
   notifications: "notifications",
   agent: "agent",
   agentMemories: "agent",
+  agentOutcomes: "agent",
   sharedTables: "agent",
   agentRoutines: "agent",
   channelMemories: "agent",

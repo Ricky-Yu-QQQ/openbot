@@ -91,6 +91,7 @@ export function syncEventQueries(
   }
   if (
     event.type === "memories-changed" ||
+    event.type === "outcomes-changed" ||
     event.type === "routines-changed" ||
     event.type === "skills-changed" ||
     event.type === "turn-completed"

@@ -8,7 +8,15 @@ import {
 import { TEAM_API_ROUTES } from "@openbot/contracts/team-api-routes";
 import { AGENT_INSTRUCTIONS_ROUTES } from "@openbot/contracts/team-protocol/agent-instructions-v1";
 import { AGENT_MEMORIES_CAPABILITY } from "@openbot/contracts/team-protocol/agent-memories-v1";
+import { AGENT_OUTCOMES_CAPABILITY } from "@openbot/contracts/team-protocol/agent-outcomes-v1";
 import { runTeamEffect } from "@openbot/team-client";
+import {
+  createAgentOutcome,
+  deleteAgentOutcome,
+  readAgentOutcomeSummary,
+  readAgentOutcomes,
+  updateAgentOutcome,
+} from "@openbot/team-client/agent-outcomes";
 import {
   createScopedMemory,
   deleteScopedMemory,
@@ -42,6 +50,7 @@ import { Effect } from "effect";
 import type { ChannelFoldersApi } from "../channels/channel-folders-port";
 import type { AgentFoldersApi, AgentInstructionsApi } from "../conversation/agent-folders-port";
 import type { AgentMemoriesApi } from "../conversation/memories-port";
+import type { AgentOutcomesApi } from "../conversation/outcomes-port";
 import type { RoutineResultsCalls } from "../conversation/routines-port";
 
 type HostEvents = (listener: (event: AgentEvent | TeamRealtimeEvent) => void) => () => void;
@@ -86,6 +95,42 @@ export function webAgentMemoriesApi(
     onEvent: (listener) =>
       onHostEvent?.((event) => {
         if (event.type === "memories-changed") listener(event);
+      }) ?? (() => {}),
+  };
+}
+
+export function webAgentOutcomesApi(
+  request: (serverId?: string) => TeamApiRequest,
+  onHostEvent: HostEvents | undefined,
+  hasCapability: (capability: string) => boolean,
+): AgentOutcomesApi {
+  const outcomeRequest =
+    (serverId?: string): AgentMemoriesRequest<unknown> =>
+    (method, path, decode, body) =>
+      Effect.tryPromise({ try: () => request(serverId)(method, path, decode, body), catch: (cause) => cause });
+  return {
+    listOutcomes: (agentId, serverId) =>
+      runTeamEffect(readAgentOutcomes(outcomeRequest(serverId), agentId, hasCapability(AGENT_OUTCOMES_CAPABILITY))),
+    summarizeOutcomes: (input, serverId) =>
+      runTeamEffect(readAgentOutcomeSummary(outcomeRequest(serverId), input, hasCapability(AGENT_OUTCOMES_CAPABILITY))),
+    createOutcome: (input, serverId) => runTeamEffect(createAgentOutcome(outcomeRequest(serverId), input)),
+    updateOutcome: (input, serverId) => runTeamEffect(updateAgentOutcome(outcomeRequest(serverId), input)),
+    deleteOutcome: (input, serverId) => runTeamEffect(deleteAgentOutcome(outcomeRequest(serverId), input)),
+    onEvent: (listener) =>
+      onHostEvent?.((event) => {
+        if (
+          event.type === "outcomes-changed" ||
+          event.type === "routines-changed" ||
+          event.type === "waits-changed" ||
+          event.type === "agent-tasks-changed" ||
+          event.type === "approval" ||
+          event.type === "prompt" ||
+          event.type === "agent-input-resolved" ||
+          event.type === "browser-takeover-requested" ||
+          event.type === "browser-takeover-resolved"
+        ) {
+          listener(event);
+        }
       }) ?? (() => {}),
   };
 }

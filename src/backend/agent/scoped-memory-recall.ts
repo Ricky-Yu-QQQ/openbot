@@ -1,6 +1,7 @@
 import type { ContextMemory } from "@openbot/contracts/agent-memory-context";
 import type { ScopedAgentMemory, ScopedMemoryState } from "@openbot/contracts/ipc";
 import { memoryFactKey } from "../memory-store";
+import { compareLexicalScores, scoreLexicalText, tokenizeLexicalQuery } from "./lexical-search";
 
 const PROMPT_PROJECT_LIMIT = 3;
 const PROMPT_PROJECT_FACTS = 25;
@@ -41,18 +42,15 @@ export function scopedPromptMemories(
 }
 
 export function searchScopedMemories(memories: readonly ScopedAgentMemory[], query: string): ScopedAgentMemory[] {
-  const phrase = memoryFactKey(query);
-  const terms = [...new Set(phrase.match(/[\p{L}\p{N}\p{M}]+/gu) ?? [])];
+  const tokens = tokenizeLexicalQuery(query);
   return memories
     .flatMap((memory) => {
-      const text = memoryFactKey(memory.text);
-      const count = terms.filter((term) => text.includes(term)).length;
-      return count > 0 ? [{ memory, count, phrase: Number(text.includes(phrase)) }] : [];
+      const score = scoreLexicalText(memory.text, tokens);
+      return score.matched ? [{ memory, score }] : [];
     })
     .sort(
       (first, second) =>
-        second.phrase - first.phrase ||
-        second.count - first.count ||
+        compareLexicalScores(first.score, second.score) ||
         Number(second.memory.scope === "project") - Number(first.memory.scope === "project"),
     )
     .map(({ memory }) => memory);

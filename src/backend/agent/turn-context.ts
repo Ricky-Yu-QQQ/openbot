@@ -8,6 +8,7 @@ import {
   memoryContextUpdate,
   NATURAL_TURN_REMINDER,
   type SectionTeammates,
+  safetyAnchorUpdate,
   savedLoginsUpdate,
   sectionTeammatesUpdate,
 } from "./developer-instructions";
@@ -23,6 +24,7 @@ export class TurnContext {
     { current: InstructionsFileText | null; delivered: InstructionsFileText | null | undefined }
   >();
   readonly #savedLogins = new Map<string, { current: boolean; delivered: boolean | undefined }>();
+  readonly #safetyAnchors = new Map<string, { current: string | null; delivered: string | null | undefined }>();
   readonly #styleReminders = new Set<string>();
   readonly #memoryOff = new Set<string>();
 
@@ -51,6 +53,12 @@ export class TurnContext {
       if (known) known.current = file;
       else this.#instructionsFiles.set(threadId, { current: file, delivered: resume ? undefined : null });
     }
+    if (isDynamicRecord(params) && "safetyAnchor" in params) {
+      const anchor = isString(params.safetyAnchor) && params.safetyAnchor.length > 0 ? params.safetyAnchor : null;
+      const known = this.#safetyAnchors.get(threadId);
+      if (known) known.current = anchor;
+      else this.#safetyAnchors.set(threadId, { current: anchor, delivered: resume ? undefined : null });
+    }
     if (!isDynamicRecord(params) || !("sectionTeammates" in params)) return;
     const section = readSectionTeammates(params.sectionTeammates);
     const teammates = this.#teammates.get(threadId);
@@ -63,6 +71,7 @@ export class TurnContext {
     const teammates = this.#teammates.get(threadId);
     const file = this.#instructionsFiles.get(threadId);
     const logins = this.#savedLogins.get(threadId);
+    const safetyAnchor = this.#safetyAnchors.get(threadId);
     const blocks = command
       ? []
       : [
@@ -72,12 +81,14 @@ export class TurnContext {
           file ? instructionsFileUpdate(file.delivered, file.current) : null,
           logins ? savedLoginsUpdate(logins.delivered, logins.current) : null,
           this.#styleReminders.has(threadId) ? NATURAL_TURN_REMINDER : null,
+          safetyAnchor ? safetyAnchorUpdate(safetyAnchor.delivered, safetyAnchor.current) : null,
         ].filter((block): block is string => block !== null);
     if (memory) memory.delivered = command ? null : memory.current;
     if (!command) this.#memoryOff.delete(threadId);
     if (teammates) teammates.delivered = command ? undefined : teammates.current;
     if (file) file.delivered = command ? undefined : file.current;
     if (logins) logins.delivered = command ? undefined : logins.current;
+    if (safetyAnchor) safetyAnchor.delivered = command ? undefined : safetyAnchor.current;
     return blocks;
   }
 
@@ -90,6 +101,8 @@ export class TurnContext {
     if (file) file.delivered = undefined;
     const logins = this.#savedLogins.get(threadId);
     if (logins) logins.delivered = undefined;
+    const safetyAnchor = this.#safetyAnchors.get(threadId);
+    if (safetyAnchor) safetyAnchor.delivered = undefined;
   }
 
   forget(threadId: string): void {
@@ -97,6 +110,7 @@ export class TurnContext {
     this.#teammates.delete(threadId);
     this.#instructionsFiles.delete(threadId);
     this.#savedLogins.delete(threadId);
+    this.#safetyAnchors.delete(threadId);
     this.#styleReminders.delete(threadId);
     this.#memoryOff.delete(threadId);
   }

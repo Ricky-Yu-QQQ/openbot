@@ -11,7 +11,8 @@ import {
   seedEveryTable,
 } from "./migration-harness";
 import { SCOPED_MEMORY_TABLES_AFTER_MIGRATION } from "./migrations/0070-scoped-memory-and-dreams";
-import { migrateOpenBotDatabase, NewerDatabaseError } from "./openbot-database-schema";
+import { AGENT_OUTCOMES_TABLES_AFTER_MIGRATION } from "./migrations/0072-agent-outcomes";
+import { LATEST_SCHEMA_VERSION, migrateOpenBotDatabase, NewerDatabaseError } from "./openbot-database-schema";
 
 const VERSION = 70;
 const connections: DatabaseSync[] = [];
@@ -34,8 +35,12 @@ describe("scoped memory and dream migration", () => {
     migrateOpenBotDatabase(db);
     const after = readTableRows(db);
     for (const [table, data] of before) expect(after.get(table), table).toEqual(data);
-    for (const table of Object.keys(SCOPED_MEMORY_TABLES_AFTER_MIGRATION)) expect(after.get(table)?.rows).toEqual([]);
-    expect(latestAppliedVersion(db)).toBe(VERSION);
+    for (const table of Object.keys({
+      ...SCOPED_MEMORY_TABLES_AFTER_MIGRATION,
+      ...AGENT_OUTCOMES_TABLES_AFTER_MIGRATION,
+    }))
+      expect(after.get(table)?.rows).toEqual([]);
+    expect(latestAppliedVersion(db)).toBe(LATEST_SCHEMA_VERSION);
     expect(healthProblems(db)).toEqual([]);
     migrateOpenBotDatabase(db);
     expect(readTableRows(db)).toEqual(after);
@@ -54,7 +59,7 @@ describe("scoped memory and dream migration", () => {
     expect(db.prepare("PRAGMA foreign_keys").get()).toEqual({ foreign_keys: 1 });
     db.exec("DROP TRIGGER fail_memory_upgrade");
     migrateOpenBotDatabase(db);
-    expect(latestAppliedVersion(db)).toBe(VERSION);
+    expect(latestAppliedVersion(db)).toBe(LATEST_SCHEMA_VERSION);
     expect(healthProblems(db)).toEqual([]);
   });
 
@@ -66,7 +71,10 @@ describe("scoped memory and dream migration", () => {
     db.prepare("DELETE FROM schema_migrations WHERE version = ?").run(VERSION - 1);
     expect(() => migrateOpenBotDatabase(db)).toThrow("history is missing version 69");
     db.prepare("INSERT INTO schema_migrations(version, applied_at) VALUES (?, ?)").run(VERSION - 1, "2026-11-25");
-    db.prepare("INSERT INTO schema_migrations(version, applied_at) VALUES (?, ?)").run(VERSION + 1, "2026-11-25");
+    db.prepare("INSERT INTO schema_migrations(version, applied_at) VALUES (?, ?)").run(
+      LATEST_SCHEMA_VERSION + 1,
+      "2026-11-25",
+    );
     expect(() => migrateOpenBotDatabase(db)).toThrow(NewerDatabaseError);
     expect(readNormalizedDeclarations(db)).toEqual(schema);
     expect(readTableRows(db)).toEqual(rows);

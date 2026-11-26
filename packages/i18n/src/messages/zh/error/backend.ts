@@ -452,4 +452,9 @@ export const messages = {
   "error.backend.taskRemoteUnsupported": "任务仅适用于本电脑上的助手。",
   "error.backend.taskMessageFailed": "OpenBot 无法将消息发送给该任务，请稍后重试。",
   "error.backend.taskStartFailed": "OpenBot 无法启动该任务，请改为在本轮对话中完成。",
+  "error.backend.outcomeConflict": "此目标已在别处修改。请刷新后重试。",
+  "error.backend.outcomeGone": "此目标已不可用。",
+  "error.backend.outcomeLimit": "该助手已有 {count} 个活跃目标。",
+  "error.backend.outcomeProject": "此项目文件夹未关联到该助手。",
+  "error.backend.outcomeInvalid": "请填写简短的目标名称和目的。",
 } as const satisfies PartialTranslation<typeof source>;

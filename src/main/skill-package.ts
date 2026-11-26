@@ -8,6 +8,7 @@ import { Effect, Schema } from "effect";
 import { strFromU8, unzipSync, type Zippable, zipSync } from "fflate";
 import { parse as parseYaml } from "yaml";
 import { causeHelpers } from "../backend/effect-boundary";
+import { SKILL_METADATA_FILE, SKILL_OWNERSHIP_MARKER } from "../backend/home-skills";
 
 export const SKILL_FRONTMATTER = /^---\s*\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/u;
 
@@ -37,7 +38,14 @@ export const archiveDirectory = Effect.fn("SkillPackage.archiveDirectory")(funct
   function visit(directory: string): Effect.Effect<void, SkillArchiveFailure> {
     return Effect.gen(function* () {
       for (const entry of yield* archiveIO(() => readdir(directory, { withFileTypes: true }))) {
-        if (entry.name === ".git" || entry.name === "node_modules" || entry.name === FINDER_METADATA_FILE) continue;
+        if (
+          entry.name === ".git" ||
+          entry.name === "node_modules" ||
+          entry.name === FINDER_METADATA_FILE ||
+          entry.name === SKILL_METADATA_FILE ||
+          entry.name === SKILL_OWNERSHIP_MARKER
+        )
+          continue;
         const path = join(directory, entry.name);
         if (entry.isSymbolicLink())
           return yield* new SkillArchiveFailure({ cause: new Error(sourceText("error.skill.symlinks")) });

@@ -21,6 +21,7 @@ import type { AgentFoldersApi, AgentInstructionsApi } from "./agent-folders-port
 import type { SharedTableCalls } from "./conversation-port";
 import type { ConversationProps } from "./conversation-types";
 import type { AgentMemoriesApi } from "./memories-port";
+import type { AgentOutcomesApi } from "./outcomes-port";
 import type { EventRoutinesApi } from "./routine-webhooks-api";
 import type { AgentRoutinesApi, RoutineResultsCalls } from "./routines-port";
 import type { CodexLivePort } from "./stores/codex-live-conversation-store";
@@ -97,6 +98,7 @@ export interface ConversationRuntime {
   browserProfiles?: BrowserProfileCalls | undefined;
   routines?: AgentRoutinesApi | undefined;
   agentMemories?: AgentMemoriesApi | undefined;
+  agentOutcomes?: AgentOutcomesApi | undefined;
   agentFolders?: AgentFoldersApi | undefined;
   agentInstructions?: AgentInstructionsApi | undefined;
   routineResultCalls?: RoutineResultsCalls | undefined;

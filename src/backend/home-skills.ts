@@ -8,6 +8,7 @@ import { readSkillFrontmatter } from "./skill-frontmatter";
 export const HOME_SKILL_FOLDER = ".agents/skills";
 const MAX_HOME_SKILLS = 200;
 export const SKILL_OWNERSHIP_MARKER = ".openbot-managed.json";
+export const SKILL_METADATA_FILE = ".openbot-skill-meta.json";
 const MAX_SKILL_FILE_BYTES = 256 * 1024;
 
 export interface HomeSkill {
@@ -24,7 +25,15 @@ class HomeSkillReadFailed extends Schema.TaggedError<HomeSkillReadFailed>()("Hom
 const optionalRead = <A>(operation: () => Promise<A>) =>
   Effect.tryPromise({ try: operation, catch: (cause) => new HomeSkillReadFailed({ cause }) }).pipe(Effect.option);
 
-export function homeSkillRoot(home = homedir()): string {
+export function resolvedHomeDirectory(): string {
+  if (process.platform !== "win32") {
+    const envHome = process.env.HOME?.trim();
+    if (envHome) return envHome;
+  }
+  return homedir();
+}
+
+export function homeSkillRoot(home = resolvedHomeDirectory()): string {
   return join(home, HOME_SKILL_FOLDER);
 }
 

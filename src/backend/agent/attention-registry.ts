@@ -773,6 +773,36 @@ export class AttentionRegistry {
     return kinds;
   }
 
+  pendingOutcomeAttention(agentId: string) {
+    return {
+      approvals: [...this.#approvals.values()]
+        .filter((pending) => pending.approval.agentId === agentId)
+        .map((pending) => ({
+          requestId: String(pending.id),
+          threadId: pending.approval.threadId,
+          executionThreadId: pending.executionThreadId,
+          kind: pending.approval.kind,
+          command: pending.approval.command,
+          reason: pending.approval.reason,
+        })),
+      prompts: [...this.#prompts.values()]
+        .filter((pending) => pending.agentId === agentId && pending.detached === undefined)
+        .map((pending) => ({
+          requestId: String(pending.id),
+          threadId: pending.publicThreadId,
+          question: pending.questions[0]?.question ?? null,
+        })),
+      takeovers: [...this.#takeovers.values()]
+        .filter((pending) => pending.request.agentId === agentId)
+        .map((pending) => ({
+          requestId: String(pending.request.requestId),
+          threadId: pending.request.threadId,
+          tabId: pending.request.tabId,
+          reason: pending.request.reason ?? null,
+        })),
+    };
+  }
+
   hasAttentionForTurn(threadId: string, turnId: string): boolean {
     return (
       [...this.#prompts.values()].some(

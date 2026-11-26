@@ -10,13 +10,17 @@ import {
 } from "@openbot/contracts/ipc";
 import { sourceText } from "@openbot/i18n/source";
 import { Schema } from "effect";
+import {
+  compareLexicalScores,
+  scoreLexicalText,
+  sqliteLikeTerms,
+  tokenizeLexicalQuery,
+  UNSPACED_SCRIPT,
+} from "./agent/lexical-search";
 import { initializeAgentMemorySelection } from "./agent-memory-selection";
 import { databaseRows, requiredNumberColumn, requiredStringColumn } from "./database/database-rows";
 import { MemoryStore, type MemoryTables, memorySitesForHost, type SaveMemoryInput } from "./memory-store";
 import type { OpenBotDatabase } from "./openbot-database";
-
-const UNSPACED_SCRIPT =
-  /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u;
 
 function unindexedTermMatcher(term: string): { term: string; pattern: RegExp } {
   const unspaced = UNSPACED_SCRIPT.source;
@@ -258,49 +262,80 @@ export class AgentMemoryStore extends MemoryStore {
   }
 
   search(agentId: string, query: string, limit = 5): AgentMemorySearchResult {
-    const terms = query.match(/[\p{L}\p{N}\p{M}]+/gu) ?? [];
-    if (query.length > 256 || terms.length === 0 || !Number.isInteger(limit) || limit < 1 || limit > 10) {
+    const tokens = tokenizeLexicalQuery(query);
+    if (query.length > 256 || tokens.matchTokens.length === 0 || !Number.isInteger(limit) || limit < 1 || limit > 10) {
       throw new AgentMemorySelectionError({ code: "query", message: sourceText("error.backend.memorySearchQuery") });
     }
-    const expression = [
-      ...new Set(
-        terms.flatMap((term) => {
-          const letters = [...term];
-          return letters.length < 6
-            ? [`"${term}"`]
-            : [`"${term}"`, `"${letters.slice(0, Math.max(4, letters.length - 3)).join("")}"*`];
-        }),
-      ),
-    ].join(" OR ");
-    const indexed = databaseRows(
-      this.database.connection
-        .prepare(
-          `SELECT m.memory_id FROM agent_memory_search JOIN projection_agent_memories m ON m.rowid = agent_memory_search.rowid
+    const ftsTerms = [...tokens.spacedTerms, ...tokens.unspacedRuns];
+    const expression =
+      ftsTerms.length === 0
+        ? ""
+        : [
+            ...new Set(
+              ftsTerms.flatMap((term) => {
+                const letters = [...term];
+                return letters.length < 6
+                  ? [`"${term}"`]
+                  : [`"${term}"`, `"${letters.slice(0, Math.max(4, letters.length - 3)).join("")}"*`];
+              }),
+            ),
+          ].join(" OR ");
+    const indexed = expression
+      ? databaseRows(
+          this.database.connection
+            .prepare(
+              `SELECT m.memory_id FROM agent_memory_search JOIN projection_agent_memories m ON m.rowid = agent_memory_search.rowid
        WHERE agent_memory_search MATCH ? AND m.agent_id = ?
        ORDER BY bm25(agent_memory_search), m.updated_at DESC, m.memory_id LIMIT ?`,
-        )
-        .all(expression, agentId, limit + 1),
-    ).map((row) => requiredStringColumn(row, "memory_id"));
-    const unindexed = [...new Set(terms)].map(unindexedTermMatcher);
-    const ids =
-      indexed.length > limit
-        ? indexed
-        : [
-            ...new Set([
-              ...indexed,
-              ...databaseRows(
-                this.database.connection
-                  .prepare(
-                    `SELECT memory_id, text FROM projection_agent_memories
-       WHERE agent_id = ? AND (${unindexed.map(() => "text LIKE ?").join(" OR ")})
+            )
+            .all(expression, agentId, limit + 1),
+        ).map((row) => requiredStringColumn(row, "memory_id"))
+      : [];
+    const hasUnspaced = tokens.unspacedBigrams.length > 0;
+    const likeTerms = sqliteLikeTerms(tokens);
+    let ids: string[];
+    if (!hasUnspaced && indexed.length > limit) {
+      ids = indexed;
+    } else if (likeTerms.length === 0) {
+      ids = indexed;
+    } else {
+      const unindexed = tokens.spacedTerms.map(unindexedTermMatcher);
+      const candidates = databaseRows(
+        this.database.connection
+          .prepare(
+            `SELECT memory_id, text, updated_at FROM projection_agent_memories
+       WHERE agent_id = ? AND (${likeTerms.map(() => "text LIKE ?").join(" OR ")})
        ORDER BY updated_at DESC, memory_id`,
-                  )
-                  .all(agentId, ...unindexed.map(({ term }) => `%${term}%`)),
-              )
-                .filter((row) => unindexed.some(({ pattern }) => pattern.test(requiredStringColumn(row, "text"))))
-                .map((row) => requiredStringColumn(row, "memory_id")),
-            ]),
-          ].slice(0, limit + 1);
+          )
+          .all(agentId, ...likeTerms.map((term) => `%${term}%`)),
+      );
+      if (hasUnspaced) {
+        const indexedSet = new Set(indexed);
+        const scored = candidates
+          .flatMap((row) => {
+            const id = requiredStringColumn(row, "memory_id");
+            const text = requiredStringColumn(row, "text");
+            const score = scoreLexicalText(text, tokens);
+            return score.matched || indexedSet.has(id)
+              ? [{ id, score, indexed: indexedSet.has(id), updatedAt: requiredStringColumn(row, "updated_at") }]
+              : [];
+          })
+          .sort(
+            (left, right) =>
+              compareLexicalScores(left.score, right.score) ||
+              Number(right.indexed) - Number(left.indexed) ||
+              right.updatedAt.localeCompare(left.updatedAt) ||
+              left.id.localeCompare(right.id),
+          )
+          .map(({ id }) => id);
+        ids = [...new Set([...scored, ...indexed])].slice(0, limit + 1);
+      } else {
+        const matched = candidates
+          .filter((row) => unindexed.some(({ pattern }) => pattern.test(requiredStringColumn(row, "text"))))
+          .map((row) => requiredStringColumn(row, "memory_id"));
+        ids = [...new Set([...indexed, ...matched])].slice(0, limit + 1);
+      }
+    }
     const result: AgentMemorySearchResult = { memories: [], hasMore: ids.length > limit };
     for (const id of ids.slice(0, limit)) {
       const memory = this.#retrieved(agentId, id);

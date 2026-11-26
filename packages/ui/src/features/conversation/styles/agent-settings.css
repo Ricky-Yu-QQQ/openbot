@@ -1540,3 +1540,39 @@
 .agent-settings-page [data-search-match] {
   background: var(--openbot-bg-control-active);
 }
+
+.agent-outcomes-panel,
+.agent-outcomes-section,
+.agent-outcomes-list {
+  display: grid;
+  gap: 12px;
+}
+
+.agent-outcomes-toolbar,
+.agent-outcome-header,
+.agent-outcomes-actions,
+.agent-outcomes-period-tabs {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.agent-outcomes-form,
+.agent-outcome-card,
+.agent-outcome-needs-user,
+.agent-outcome-evidence {
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--openbot-border);
+  border-radius: var(--openbot-radius-md);
+}
+
+.agent-outcome-needs-user {
+  border-color: var(--openbot-danger);
+}
+
+.agent-outcomes-project-select {
+  width: 100%;
+}

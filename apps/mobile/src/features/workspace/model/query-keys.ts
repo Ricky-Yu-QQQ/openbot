@@ -6,6 +6,7 @@ type AgentRecordPart =
   | "memories"
   | "memory-selection"
   | "scoped-memories"
+  | "outcomes"
   | "routines"
   | "storage"
   | "admin"

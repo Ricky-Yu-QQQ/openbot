@@ -2,6 +2,7 @@ import { type AgentAccessEvent, agentAccessEvent } from "./agent-access-v1";
 import { type AgentColorsEvent, agentColorsEvent } from "./agent-colors-v1";
 import { type AgentHiddenEvent, agentHiddenEvent } from "./agent-hidden-v1";
 import { type AgentNotificationLevelsEvent, agentNotificationLevelsEvent } from "./agent-notification-levels-v1";
+import { type AgentOutcomesEvent, agentOutcomesEvent } from "./agent-outcomes-v1";
 import { type AgentSessionSettingsEvent, agentSessionSettingsEvent } from "./agent-session-settings-v1";
 import { withAgentTaskEventUiBlocks } from "./agent-task-ui-blocks-v1";
 import { type AgentTasksEvent, agentTasksEvent } from "./agent-tasks-v1";
@@ -35,6 +36,7 @@ export type OptionalTeamEvent =
   | AgentColorsEvent
   | AgentHiddenEvent
   | AgentNotificationLevelsEvent
+  | AgentOutcomesEvent
   | AgentSessionSettingsEvent
   | ChatColorsEvent
   | ClientBrowserCommandEvent
@@ -72,6 +74,7 @@ export function optionalTeamEvent(value: unknown, options?: OptionalTeamEventOpt
     agentColorsEvent(value) ??
     agentHiddenEvent(value) ??
     agentNotificationLevelsEvent(value) ??
+    agentOutcomesEvent(value) ??
     agentSessionSettingsEvent(value) ??
     chatColorsEvent(value) ??
     clientBrowserCommandEvent(value) ??

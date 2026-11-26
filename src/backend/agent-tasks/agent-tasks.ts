@@ -90,6 +90,15 @@ export interface AgentTasksHooks {
   turnAnswer(agentId: string, threadId: string, turnId: string): string | null;
   closeTask(agentId: string, taskId: string): Effect.Effect<void, unknown>;
   fork(work: Effect.Effect<void>): void;
+  outcomeStopped?(agentId: string, taskId: string): boolean;
+  taskSettled?(input: {
+    agentId: string;
+    taskId: string;
+    turnId: string;
+    status: "completed" | "failed" | "interrupted";
+    summary: string;
+    occurredAt: string;
+  }): void;
 }
 
 export interface AgentTaskCaller {
@@ -818,17 +827,36 @@ export class AgentTasks implements TaskLanes {
       case "turn-completed": {
         const task = this.#taskOf(event.threadId);
         if (!task) return false;
+        const stoppedTurn = this.#stoppedTurns.get(task.taskId) === event.turnId;
+        const settledOutcome = stoppedTurn
+          ? ("interrupted" as const)
+          : event.status === "completed"
+            ? ("completed" as const)
+            : event.status === "failed"
+              ? ("failed" as const)
+              : ("interrupted" as const);
         const announced = !event.quiet && !event.continues;
         const reports = announced && this.#reportsTurn(task, event);
         this.#progress.delete(task.taskId);
-        this.#store.setOutcome(
-          task.taskId,
-          event.status === "completed" ? "completed" : event.status === "failed" ? "failed" : "interrupted",
-        );
+        this.#store.setOutcome(task.taskId, settledOutcome);
         this.changed(task.agentId);
         const waiters = this.#turnEndWaiters.get(task.taskId);
         this.#turnEndWaiters.delete(task.taskId);
         for (const ended of waiters ?? []) Deferred.doneUnsafe(ended, Effect.void);
+        if (!event.continues) {
+          this.#hooks.taskSettled?.({
+            agentId: task.agentId,
+            taskId: task.taskId,
+            turnId: event.turnId,
+            status: settledOutcome,
+            summary: taskReportText(
+              task,
+              settledOutcome,
+              this.#hooks.turnAnswer(task.agentId, task.threadId, event.turnId),
+            ),
+            occurredAt: new Date().toISOString(),
+          });
+        }
         if (announced) {
           this.#hooks.emit({
             type: "thread-turn-completed",
@@ -850,10 +878,12 @@ export class AgentTasks implements TaskLanes {
 
   #reportsTurn(task: AgentThreadRecord, event: AgentTurnCompletedEvent): boolean {
     if (!isStartedTask(task) || task.closedAt !== null) return false;
+    if (this.#hooks.outcomeStopped?.(task.agentId, task.taskId)) return false;
     if (event.origin === "user" && this.#mailbox.openRequestsHeldByTask(task.agentId, task.taskId).length === 0)
       return false;
     if (this.#mailbox.taskAwaitsAgent(task.agentId, task.taskId)) return false;
     const stopped = this.#stoppedTurns.get(task.taskId) === event.turnId;
+    if (stopped && event.status === "completed") return false;
     return !stopped || this.#userStops.get(task.taskId) === event.turnId;
   }
 
@@ -876,6 +906,8 @@ export class AgentTasks implements TaskLanes {
     event: AgentTurnCompletedEvent,
   ): Effect.fn.Return<void> {
     const task = this.#store.task(ended.taskId) ?? ended;
+    const idempotencyKey = `task-report:${event.turnId}`;
+    if (this.#mailbox.deliveryForKey(idempotencyKey)) return;
     if (event.status === "completed")
       yield* this.#showTaskPages(task, event.turnId).pipe(
         Effect.catchCause((cause) =>

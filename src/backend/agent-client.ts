@@ -1,3 +1,9 @@
+import {
+  agentProviderDescriptor,
+  type ProviderInstructionChannel,
+  type ProviderSkillDiscoveryMode,
+  type ProviderToollessIsolation,
+} from "@openbot/contracts/agent-providers";
 import type {
   AgentProviderId,
   AgentSessionSettingsSnapshot,
@@ -21,6 +27,9 @@ export interface DiagnosticOrigin {
 
 export interface AgentClient {
   readonly provider: AgentProvider;
+  readonly instructionChannel?: ProviderInstructionChannel;
+  readonly toollessIsolation?: ProviderToollessIsolation;
+  readonly skillDiscoveryMode?: ProviderSkillDiscoveryMode;
   readonly contextCompaction?: "events" | "request" | "native" | "handoff" | "unsupported";
   readonly compactsOnDemand?: boolean;
   promptCacheTtlMs?(externalThreadId: string): number | null;
@@ -87,6 +96,24 @@ export interface AgentClient {
   off(event: "notification", listener: (notification: AppServerNotification) => void): this;
   off(event: "request", listener: (request: AppServerRequest) => void): this;
   off(event: "exit", listener: (error: Error) => void): this;
+}
+
+export function clientInstructionChannel(
+  client: Pick<AgentClient, "provider" | "instructionChannel">,
+): ProviderInstructionChannel {
+  return client.instructionChannel ?? agentProviderDescriptor(client.provider).instructionChannel;
+}
+
+export function clientToollessIsolation(
+  client: Pick<AgentClient, "provider" | "toollessIsolation">,
+): ProviderToollessIsolation {
+  return client.toollessIsolation ?? agentProviderDescriptor(client.provider).toollessIsolation;
+}
+
+export function clientSkillDiscoveryMode(
+  client: Pick<AgentClient, "provider" | "skillDiscoveryMode">,
+): ProviderSkillDiscoveryMode {
+  return client.skillDiscoveryMode ?? agentProviderDescriptor(client.provider).skillDiscoveryMode;
 }
 
 export class RequestTimeoutError extends Error {

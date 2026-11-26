@@ -544,7 +544,8 @@ try {
     assert.equal(verification.ephemeral, true);
     assert.deepEqual(proposal.tools, []);
     assert.deepEqual(verification.tools, []);
-    assert.deepEqual(dreamInput(verification).newEvidence, input.newEvidence);
+    assert.ok(dreamInput(verification).newEvidence.length < input.newEvidence.length);
+    assert.deepEqual(dreamInput(verification).newEvidence, [input.newEvidence.at(-1)]);
     await waitFor("one committed change card", () => memoryLines(first.id)[0]);
     assert.equal(service.listMemories(first.id).find((entry) => entry.text === fact)?.origin, "automatic");
     assert.equal(memoryLines(first.id).length, 1);
@@ -738,9 +739,12 @@ try {
     dream({ ...fixture, verificationDelayMs: 5_000 });
     await send(agent.id, phrase);
     const before = await waitFor("the pending verification", () => verifications(phrase)[0]);
+    const firstProposal = proposals(phrase)[0];
+    assert.ok(firstProposal);
+    assert.deepEqual(dreamInput(before).newEvidence, [dreamInput(firstProposal).newEvidence.at(-1)]);
     await restart(() => dream(fixture));
     const after = await waitFor("the second proposal", () => proposals(phrase)[1]);
-    assert.deepEqual(dreamInput(after).newEvidence, dreamInput(before).newEvidence);
+    assert.deepEqual(dreamInput(after).newEvidence, dreamInput(firstProposal).newEvidence);
     await waitFor("the commit after restart", () => memoryLines(agent.id).length === 1);
     assert.equal(service.listMemories(agent.id).filter((entry) => entry.text === fact).length, 1);
     assert.equal(pendingEvidence(agent.id), 0);

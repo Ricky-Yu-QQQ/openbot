@@ -17,6 +17,7 @@ import {
 import { AGENT_MEMORY_LIMIT_ROUTES } from "@openbot/contracts/team-protocol/agent-memory-limit-v1";
 import { AGENT_NEW_CHAT_ROUTES } from "@openbot/contracts/team-protocol/agent-new-chat-v1";
 import { AGENT_NOTIFICATION_LEVELS_ROUTES } from "@openbot/contracts/team-protocol/agent-notification-levels-v1";
+import { AGENT_OUTCOMES_ROUTES } from "@openbot/contracts/team-protocol/agent-outcomes-v1";
 import { AGENT_PLAN_CARD_ROUTES } from "@openbot/contracts/team-protocol/agent-plan-card-v1";
 import { AGENT_PUBLISH_ROUTES } from "@openbot/contracts/team-protocol/agent-publish-v1";
 import { AGENT_SPEED_ROUTES } from "@openbot/contracts/team-protocol/agent-speed-v1";
@@ -126,6 +127,8 @@ import { WORKFLOWS_SUNRA_ROUTES } from "@openbot/contracts/team-protocol/workflo
 import { WORKFLOWS_ROUTES } from "@openbot/contracts/team-protocol/workflows-v1";
 
 const PASSIVE_ROUTES: ReadonlySet<string> = new Set([
+  AGENT_OUTCOMES_ROUTES.list,
+  AGENT_OUTCOMES_ROUTES.summary,
   SCOPED_AGENT_MEMORY_ROUTES.page,
   TEAM_API_ROUTES.browser.preview,
   TEAM_API_ROUTES.browser.visible,

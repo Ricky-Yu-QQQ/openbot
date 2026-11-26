@@ -26,6 +26,7 @@ import { AGENT_MEMORIES_CAPABILITY } from "./agent-memories-v1";
 import { AGENT_MEMORY_LIMIT_CAPABILITY } from "./agent-memory-limit-v1";
 import { AGENT_NEW_CHAT_CAPABILITY } from "./agent-new-chat-v1";
 import { AGENT_NOTIFICATION_LEVELS_CAPABILITY } from "./agent-notification-levels-v1";
+import { AGENT_OUTCOMES_CAPABILITY } from "./agent-outcomes-v1";
 import { AGENT_PENDING_RUNTIME_CAPABILITY } from "./agent-pending-runtime-v1";
 import { AGENT_PLAN_CARD_CAPABILITY } from "./agent-plan-card-v1";
 import { AGENT_PUBLISH_CAPABILITY } from "./agent-publish-v1";
@@ -865,6 +866,7 @@ const TEAM_CAPABILITY_REGISTRY = [
   [OPENBOT_CREDITS_EVENTS_CAPABILITY, V10],
   [TEAM_BROWSER_VIEW_FRAME_SIZE_CAPABILITY, V10],
   [AGENT_ERROR_LINK_CAPABILITY, V10],
+  [AGENT_OUTCOMES_CAPABILITY, V10],
   [SCOPED_AGENT_MEMORIES_CAPABILITY, V10],
 ] as const satisfies readonly (readonly [string, TeamCapabilityPlacement])[];
 

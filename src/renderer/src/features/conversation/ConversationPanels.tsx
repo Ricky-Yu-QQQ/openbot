@@ -1,6 +1,7 @@
-import { LOCAL_SERVER_ID, type ServerSummary } from "@openbot/contracts/ipc";
+import { type AgentOutcome, LOCAL_SERVER_ID, type ServerSummary } from "@openbot/contracts/ipc";
 import { AGENT_MEMORY_LIMIT_CAPABILITY } from "@openbot/contracts/team-protocol/agent-memory-limit-v1";
 import { AGENT_NOTIFICATION_LEVELS_CAPABILITY } from "@openbot/contracts/team-protocol/agent-notification-levels-v1";
+import { AGENT_OUTCOMES_CAPABILITY } from "@openbot/contracts/team-protocol/agent-outcomes-v1";
 import { BROWSER_PROFILES_CAPABILITY } from "@openbot/contracts/team-protocol/browser-profiles-v1";
 import { ROUTINE_RUN_COMMAND_CAPABILITY } from "@openbot/contracts/team-protocol/routine-run-command-v1";
 import { SCOPED_AGENT_MEMORIES_CAPABILITY } from "@openbot/contracts/team-protocol/scoped-agent-memories-v1";
@@ -581,6 +582,19 @@ export function ConversationPanels(panelProps: { onOpenUsage?: ((trigger: HTMLBu
     if (opened) setActiveRightPanel("none");
     return opened;
   };
+  const openOutcomeNeedsUser = (outcome: AgentOutcome) => {
+    const needs = outcome.needsUser;
+    if (!needs) return;
+    setActiveRightPanel("none");
+    if (needs.taskId && props.threads) {
+      openListedThread(needs.taskId);
+    } else if (needs.routineId && props.threads) {
+      void openRoutineThread(needs.routineId);
+    }
+    if (needs.draftText && props.agent && props.server) {
+      controller.appendPluginPrompt({ serverId: props.server.id, agentId: props.agent.id }, needs.draftText);
+    }
+  };
   const sidePanelResizer = (controls: string) => (
     <PanelResizer
       class="right-panel-resizer"
@@ -845,6 +859,7 @@ export function ConversationPanels(panelProps: { onOpenUsage?: ((trigger: HTMLBu
               defaultBusyMessageMode={props.defaultBusyMessageMode}
               agentDefaults={localAgentDefaults()}
               memoryLimit={agentMemoryLimit()}
+              outcomesEditable={serverSupportsCapability(props.server, AGENT_OUTCOMES_CAPABILITY)}
               scopedMemoriesEditable={
                 props.canManageAgent === true &&
                 serverSupportsCapability(props.server, SCOPED_AGENT_MEMORIES_CAPABILITY)
@@ -931,6 +946,8 @@ export function ConversationPanels(panelProps: { onOpenUsage?: ((trigger: HTMLBu
               eventRoutines={desktopChatEventRoutinesApi(props.server, props.runtime)}
               routines={props.runtime?.routines}
               memoriesApi={props.runtime?.agentMemories}
+              outcomesApi={props.runtime?.agentOutcomes}
+              onOpenOutcomeNeedsUser={openOutcomeNeedsUser}
             />
           </Loading>
         )}
