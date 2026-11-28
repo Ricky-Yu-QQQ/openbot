@@ -272,6 +272,27 @@ function before(total: UsageTokens, last: UsageTokens): UsageTokens | null {
   return Object.values(earlier).every((value) => value >= 0) ? earlier : null;
 }
 
+export interface StepTokenUsage {
+  inputTokens: number;
+  cachedInput: number;
+  outputTokens: number;
+}
+
+export function codexStepUsage(params: unknown): { usage: StepTokenUsage; callKey: string } | null {
+  const tokenUsage = getRecord(params, "tokenUsage");
+  const total = codexTokens(getRecord(tokenUsage, "total"));
+  const last = codexTokens(getRecord(tokenUsage, "last"));
+  if (!last) return null;
+  const inputTokens = (last.uncachedInput ?? 0) + (last.cacheCreation ?? 0);
+  const cachedInput = last.cachedInput ?? 0;
+  const outputTokens = last.output ?? 0;
+  if (inputTokens === 0 && cachedInput === 0 && outputTokens === 0) return null;
+  const callKey = total
+    ? `codex:${total.uncachedInput ?? ""}:${total.cachedInput ?? ""}:${total.cacheCreation ?? ""}:${total.output ?? ""}`
+    : "";
+  return { usage: { inputTokens, cachedInput, outputTokens }, callKey };
+}
+
 function sum(tokens: UsageTokens): number | null {
   return tokens.uncachedInput === null || tokens.cachedInput === null || tokens.cacheCreation === null
     ? null

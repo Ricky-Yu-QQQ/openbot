@@ -157,8 +157,6 @@ const ACP_PROMPT_AUDIO_BASE64_BYTES = 19 * 1024 * 1024;
 
 const ACP_PROMPT_MEDIA_BASE64_BYTES = 24 * 1024 * 1024;
 
-const ACP_PROMPT_IMAGE_FIT_BYTES = 1024 * 1024;
-
 const ACP_TURN_STALL_MS = 5 * 60_000;
 
 const ACP_MODEL_RETRY_GRACE = 1.2;
@@ -963,7 +961,7 @@ export class AcpAgentClient extends EventEmitter<ClientEvents> {
       markAnswered(thread.activeTurn);
       thread.activeTurn.showedPlanOrCompaction = true;
     }
-    thread.instructionsSent = null;
+    if (!this.#flavor.systemInstructionsMeta) thread.instructionsSent = null;
     this.#turnContext.resend(thread.id);
     this.emit("notification", {
       method: "openbot/context-compaction",
@@ -1864,7 +1862,14 @@ export class AcpAgentClient extends EventEmitter<ClientEvents> {
                     : additionalDirectories,
                 }
               : {};
+            const developerInstructions = getString(params, "developerInstructions") ?? "";
             const meta = this.#flavor.sessionMeta ? { _meta: this.#flavor.sessionMeta } : {};
+            const systemMeta =
+              !resume && this.#flavor.systemInstructionsMeta
+                ? this.#flavor.systemInstructionsMeta(developerInstructions, this.options.profileGeneration === true)
+                : undefined;
+            const createMeta =
+              this.#flavor.sessionMeta || systemMeta ? { _meta: { ...this.#flavor.sessionMeta, ...systemMeta } } : {};
             let id: string;
             let configOptions: SessionConfigOption[];
             let currentModelId: string | null;
@@ -1929,7 +1934,9 @@ export class AcpAgentClient extends EventEmitter<ClientEvents> {
               currentModelId = currentModelFromSessionSetup(response);
               listsModels = modelsFromSessionSetup(response).length > 0;
             } else {
-              const created = providerCall(() => connection().newSession({ cwd, ...directories, mcpServers, ...meta }));
+              const created = providerCall(() =>
+                connection().newSession({ cwd, ...directories, mcpServers, ...createMeta }),
+              );
               const response = providerResult(
                 yield* Effect.result(
                   afterSignInRead(sessionTransport ? created : this.#whileProcessWrites(created, "session/new")),
@@ -1971,11 +1978,18 @@ export class AcpAgentClient extends EventEmitter<ClientEvents> {
               throw new Error(sourceText("error.provider.acpMcpNotLoaded", { provider: this.#label }));
             mcp.setThreadId(id);
             const kept = resume && this.#flavor.reopenKeepsPrompts ? this.#threads.released(id) : undefined;
+            const resumedInstructions =
+              !kept && resume && this.#flavor.reopenKeepsPrompts
+                ? (this.#flavor.lastSentInstructions?.(cwd, id) ?? null)
+                : null;
             const thread: AcpThread = {
               id,
               cwd,
-              developerInstructions: getString(params, "developerInstructions") ?? "",
-              instructionsSent: kept?.instructionsSent ?? null,
+              developerInstructions,
+              instructionsSent:
+                !resume && this.#flavor.systemInstructionsMeta
+                  ? developerInstructions
+                  : (kept?.instructionsSent ?? resumedInstructions),
               contextUsed: kept?.contextUsed ?? null,
               promptsSinceInstructions: kept?.promptsSinceInstructions ?? 0,
               configOptions,
@@ -2496,11 +2510,16 @@ export class AcpAgentClient extends EventEmitter<ClientEvents> {
     thread.promptsSinceInstructions += 1;
     const first = blocks[0];
     const command = first?.type === "text" && SLASH_COMMAND.test(first.text);
+    const periodicRefresh =
+      !this.#flavor.keepsInstructionsUntilCompaction &&
+      thread.contextUsed === null &&
+      thread.promptsSinceInstructions > ACP_INSTRUCTIONS_REFRESH_PROMPTS;
     const sendInstructions =
       !command &&
       thread.developerInstructions &&
-      (thread.instructionsSent !== thread.developerInstructions ||
-        (thread.contextUsed === null && thread.promptsSinceInstructions > ACP_INSTRUCTIONS_REFRESH_PROMPTS));
+      (this.#flavor.systemInstructionsMeta
+        ? thread.instructionsSent === null
+        : thread.instructionsSent !== thread.developerInstructions || periodicRefresh);
     if (sendInstructions) this.#turnContext.resend(thread.id);
     blocks.unshift(...this.#turnContext.take(thread.id, command).map((text) => ({ type: "text" as const, text })));
     if (!command && idleStoppedSessions.delete(thread.id)) blocks.unshift({ type: "text", text: SESSION_RELOAD_NOTE });
@@ -4302,7 +4321,7 @@ export class AcpAgentClient extends EventEmitter<ClientEvents> {
     endAnswerWait(turn);
     if (this.#flavor.childSessionUpdates) yield* Effect.promise(() => new Promise<void>((next) => setImmediate(next)));
     if (status === "failed") {
-      thread.instructionsSent = null;
+      if (!this.#flavor.systemInstructionsMeta) thread.instructionsSent = null;
       this.#turnContext.resend(thread.id);
     }
     if (status !== "completed") thread.backgroundSkipUntil = Date.now() + ACP_STOPPED_OUTPUT_MS;
@@ -4827,7 +4846,7 @@ function promptImage(
   path: string,
   fitImage: ImageFitter | null | undefined,
 ): { data: string; mimeType: string } {
-  const fitted = fitImage && bytes.length > ACP_PROMPT_IMAGE_FIT_BYTES ? fitImage(bytes) : null;
+  const fitted = fitImage ? fitImage(bytes) : null;
   const dataUrl = fitted && typeof fitted === "object" ? /^data:([^;,]+);base64,(.*)$/su.exec(fitted.dataUrl) : null;
   if (dataUrl?.[1] && dataUrl[2]) return { mimeType: dataUrl[1], data: dataUrl[2] };
   return { data: bytes.toString("base64"), mimeType: attachmentMimeTypeForName(path) };

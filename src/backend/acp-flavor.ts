@@ -176,6 +176,8 @@ export interface AcpFlavor {
   contextCompaction?: "handoff";
   compactsItself?: true;
   reopenKeepsPrompts?: true;
+  keepsInstructionsUntilCompaction?: true;
+  lastSentInstructions?(cwd: string, sessionId: string): string | null;
   noiseChunk?: RegExp;
   signInLostChunk?: RegExp;
   signInUnusable?(error: RequestError): string | null;
@@ -185,6 +187,7 @@ export interface AcpFlavor {
   mcpCallInputNamesServer?: true;
   bridgeToolsWithoutCard?: true;
   sessionMeta?: NewSessionRequest["_meta"];
+  systemInstructionsMeta?: (instructions: string, profileGeneration: boolean) => NewSessionRequest["_meta"];
   workspaceAsAdditionalDirectory?: true;
   loadInsteadOfResume?: { missing(response: LoadSessionResponse): boolean };
   promptUsage?(response: PromptResponse): DynamicRecord | null;
@@ -269,6 +272,16 @@ function grokMcpServerFailure(method: string, params: DynamicRecord): AcpMcpServ
 export const GROK_ACP_FLAVOR: AcpFlavor = {
   mediaTools: { kind: grokMediaKind, item: grokMediaItem, permitted: grokMediaToolKind },
   promptUsage: (response) => (isRecord(response._meta) && isRecord(response._meta.usage) ? response._meta.usage : null),
+  reopenKeepsPrompts: true,
+  keepsInstructionsUntilCompaction: true,
+  systemInstructionsMeta: (instructions, profileGeneration) => ({
+    ...(instructions ? { rules: instructions } : {}),
+    agentProfile: {
+      name: "openbot",
+      description: profileGeneration ? "OpenBot profile setup agent" : "OpenBot agent",
+      discoverSkills: false,
+    },
+  }),
   emptyAnswerError: /\bempty response from model\b/u,
   emptyAnswerFailure: noAnswerUnlessPlanOrCompaction,
   mcpServerFailure: grokMcpServerFailure,

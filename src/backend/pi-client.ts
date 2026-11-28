@@ -1026,6 +1026,7 @@ export class PiAgentClient extends EventEmitter<ClientEvents> implements AgentCl
   #notify(method: string, thread: PiThread, params: DynamicRecord): void {
     const safe =
       method === "openbot/usage" ||
+      method === "openbot/step-usage" ||
       method === "thread/tokenUsage/updated" ||
       method === "turn/started" ||
       method === "turn/completed"
@@ -1111,12 +1112,29 @@ export class PiAgentClient extends EventEmitter<ClientEvents> implements AgentCl
     } else if (record.type === "message_end") {
       const message = getRecord(record, "message");
       if (getString(message, "role") !== "assistant") return;
-      this.#observeCacheWrite(thread.id, getRecord(message, "usage"));
+      const msgUsage = getRecord(message, "usage");
+      this.#observeCacheWrite(thread.id, msgUsage);
       const id = `${turn.id}:message:${turn.messageIndex++}`;
       for (const key of turn.items.keys()) if (key.startsWith(`${id}:`)) turn.items.delete(key);
+      let lastModelItemId: string | null = null;
       for (const item of piMessageItems(message, id)) {
-        if (item.id) turn.items.set(item.id, item);
+        if (item.id) {
+          turn.items.set(item.id, item);
+          if (item.type === "agentMessage" || item.type === "reasoning") lastModelItemId = item.id;
+        }
         this.#notify("item/completed", thread, { item });
+      }
+      if (msgUsage) {
+        const input = piUsageCount(msgUsage.input) + piUsageCount(msgUsage.cacheWrite);
+        const cached = piUsageCount(msgUsage.cacheRead);
+        const output = piUsageCount(msgUsage.output);
+        if (input > 0 || cached > 0 || output > 0) {
+          this.#notify("openbot/step-usage", thread, {
+            callKey: id,
+            ...(lastModelItemId ? { itemId: lastModelItemId } : {}),
+            usage: { inputTokens: input, cachedInput: cached, outputTokens: output },
+          });
+        }
       }
       const stop = getString(message, "stopReason");
       turn.failure = stop === "error" ? this.#failureText(getString(message, "errorMessage")) : null;
@@ -1496,6 +1514,10 @@ function piFailureCause(message: string | null): CauseCode {
     classifyFailure(message),
   );
   return cause === "unknown" && PI_PROVIDER_STOP.test(message) ? "provider_unavailable" : cause;
+}
+
+function piUsageCount(value: unknown): number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : 0;
 }
 
 function piToolFilePaths(tool: unknown, args: unknown, cwd: string): string[] | undefined {

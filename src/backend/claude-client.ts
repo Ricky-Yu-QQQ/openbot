@@ -2369,6 +2369,33 @@ export class ClaudeAgentClient extends EventEmitter<ClientEvents> {
           foldClaudeSubagentCall(runtime.subagents, turn.id, toolCall, new Date().toISOString()),
         );
       }
+      const stepUsage = getRecord(message.message, "usage");
+      if (stepUsage) {
+        const input =
+          claudeUsageCount(stepUsage.input_tokens) + claudeUsageCount(stepUsage.cache_creation_input_tokens);
+        const cached = claudeUsageCount(stepUsage.cache_read_input_tokens);
+        const output = claudeUsageCount(stepUsage.output_tokens);
+        if (input > 0 || cached > 0 || output > 0) {
+          const itemId =
+            toolCalls.length > 0
+              ? (turn.lastNarration?.id ?? (turn.thinkingStarted ? turn.reasoningItemId : undefined))
+              : text
+                ? turn.itemId
+                : turn.thinkingStarted
+                  ? turn.reasoningItemId
+                  : undefined;
+          this.emit("notification", {
+            method: "openbot/step-usage",
+            params: {
+              threadId: runtime.id,
+              turnId: turn.id,
+              callKey: getString(message.message, "id") ?? message.uuid,
+              ...(itemId ? { itemId } : {}),
+              usage: { inputTokens: input, cachedInput: cached, outputTokens: output },
+            },
+          });
+        }
+      }
       return;
     }
 
@@ -3849,6 +3876,10 @@ function claudeStepTarget(name: string, input: unknown): Record<string, string> 
     ...(query ? { query } : {}),
     ...(url ? { url } : {}),
   };
+}
+
+function claudeUsageCount(value: unknown): number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : 0;
 }
 
 function completedToolInput(input: unknown): Record<string, string> {

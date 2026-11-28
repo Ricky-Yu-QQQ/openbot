@@ -17,6 +17,12 @@ export interface ToolOutcome {
   result: string | null;
 }
 
+interface StepTokenCounts {
+  inputTokens: number;
+  cachedInput: number;
+  outputTokens: number;
+}
+
 interface RunningTrace {
   startedAt: string;
   startedAtMs: number;
@@ -24,6 +30,8 @@ interface RunningTrace {
   lastTokenAt: Map<string, number>;
   steps: Map<string, ConversationTraceStep>;
   outcomes: Map<string, ToolOutcome>;
+  callSteps: Map<string, string>;
+  pendingItemUsage: Map<string, StepTokenCounts>;
 }
 
 export class TurnTraces {
@@ -38,6 +46,8 @@ export class TurnTraces {
       lastTokenAt: new Map(),
       steps: new Map(),
       outcomes: new Map(),
+      callSteps: new Map(),
+      pendingItemUsage: new Map(),
     });
   }
 
@@ -46,6 +56,55 @@ export class TurnTraces {
     if (!trace) return;
     trace.firstTokenAtMs ??= atMs;
     if (itemId) trace.lastTokenAt.set(itemId, atMs);
+  }
+
+  recordStepUsage(
+    turnId: string,
+    usage: StepTokenCounts,
+    options?: { itemId?: string | null; callKey?: string | null },
+  ): void {
+    const trace = this.#turns.get(turnId);
+    if (!trace) return;
+    const normalized: StepTokenCounts = {
+      inputTokens: safeCount(usage.inputTokens),
+      cachedInput: safeCount(usage.cachedInput),
+      outputTokens: safeCount(usage.outputTokens),
+    };
+    if (normalized.inputTokens === 0 && normalized.cachedInput === 0 && normalized.outputTokens === 0) return;
+    const callKey = options?.callKey?.trim() || null;
+    const itemId = options?.itemId?.trim() || null;
+    let target: ConversationTraceStep | undefined;
+    if (callKey) {
+      const boundId = trace.callSteps.get(callKey);
+      if (boundId) target = trace.steps.get(boundId);
+    }
+    if (!target && itemId) {
+      const named = trace.steps.get(itemId);
+      if (named && (named.kind === "reasoning" || named.kind === "message")) {
+        target = named;
+      } else {
+        trace.pendingItemUsage.set(itemId, normalized);
+        if (callKey) trace.callSteps.set(callKey, itemId);
+        return;
+      }
+    }
+    if (!target && callKey && trace.callSteps.has(callKey)) return;
+    if (!target) {
+      const bound = new Set(trace.callSteps.values());
+      const steps = [...trace.steps.values()];
+      for (let index = steps.length - 1; index >= 0; index -= 1) {
+        const candidate = steps[index];
+        if (!candidate || (candidate.kind !== "reasoning" && candidate.kind !== "message")) continue;
+        if (bound.has(candidate.id)) continue;
+        target = candidate;
+        break;
+      }
+    }
+    if (!target) return;
+    target.inputTokens = normalized.inputTokens;
+    target.cachedInput = normalized.cachedInput;
+    target.outputTokens = normalized.outputTokens;
+    if (callKey) trace.callSteps.set(callKey, target.id);
   }
 
   ensureFirstToken(turnId: string, atMs = Date.now()): void {
@@ -75,7 +134,15 @@ export class TurnTraces {
     let step = trace.steps.get(itemId);
     if (!step) {
       if (trace.steps.size >= CONVERSATION_TRACE_STEP_LIMIT) return;
-      step = { id: itemId, kind, startedAt: now, endedAt: null };
+      const pendingUsage = kind === "tool" ? undefined : trace.pendingItemUsage.get(itemId);
+      if (pendingUsage) trace.pendingItemUsage.delete(itemId);
+      step = {
+        id: itemId,
+        kind,
+        startedAt: now,
+        endedAt: null,
+        ...(pendingUsage ?? {}),
+      };
       trace.steps.set(itemId, step);
     }
     if (step.kind !== "tool") step.kind = kind;
@@ -127,6 +194,10 @@ export class TurnTraces {
   clear(): void {
     this.#turns.clear();
   }
+}
+
+function safeCount(value: number): number {
+  return Number.isSafeInteger(value) && value >= 0 ? value : 0;
 }
 
 function computeGenerationMs(trace: RunningTrace, endedAtMs: number): number | undefined {

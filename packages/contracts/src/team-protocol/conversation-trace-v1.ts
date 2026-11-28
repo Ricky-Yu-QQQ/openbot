@@ -22,6 +22,9 @@ function sanitizeStep(step: ConversationTraceStep): ConversationTraceStep {
     endedAt: step.endedAt,
     ...(step.failed === true ? { failed: true as const } : {}),
     ...(step.error === undefined ? {} : { error: step.error }),
+    ...(step.inputTokens === undefined ? {} : { inputTokens: step.inputTokens }),
+    ...(step.cachedInput === undefined ? {} : { cachedInput: step.cachedInput }),
+    ...(step.outputTokens === undefined ? {} : { outputTokens: step.outputTokens }),
   };
 }
 
@@ -31,6 +34,7 @@ function sanitizeTrace(trace: ConversationTurnTrace): ConversationTurnTrace {
     endedAt: trace.endedAt,
     steps: trace.steps.map(sanitizeStep),
     ...(trace.tokens === undefined ? {} : { tokens: trace.tokens }),
+    ...(trace.inputTokens === undefined ? {} : { inputTokens: trace.inputTokens }),
     ...(trace.cachedInput === undefined ? {} : { cachedInput: trace.cachedInput }),
     ...(trace.outputTokens === undefined ? {} : { outputTokens: trace.outputTokens }),
     ...(trace.firstTokenMs === undefined ? {} : { firstTokenMs: trace.firstTokenMs }),

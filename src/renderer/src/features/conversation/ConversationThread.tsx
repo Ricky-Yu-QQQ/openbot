@@ -26,7 +26,6 @@ import { latestVisibleAgentMessageId } from "./conversation-read-state";
 import { conversationRuntime } from "./conversation-runtime";
 import { useConversationViewScope } from "./conversation-scope";
 import type { ConversationThreads } from "./conversation-types";
-import { createLiveTurnMetrics } from "./live-turn-metrics";
 import { useThreadMarketplaceSuggestionCard } from "./MarketplaceSuggestionChatCard";
 import { useThreadMcpSignInCard } from "./McpSignInChatCard";
 import { useMessageBackdropAction } from "./message-backdrop";
@@ -117,11 +116,6 @@ export function ConversationThread() {
     agents: () => props.agents,
   });
   const showAgentSteps = useShowAgentSteps();
-  const liveMetrics = createLiveTurnMetrics({
-    turnId: () => props.threads?.open?.activeTurnId,
-    messages: () => messages,
-    paused: () => hasAttention() || props.threads?.approval !== undefined,
-  });
   const compactMessageActions = useCompactMessageActions();
   const bubbleStyle = useChatBubbleStyle();
   const { appFocused } = usePlatform();
@@ -322,7 +316,6 @@ export function ConversationThread() {
             factsAbove={turnSteps.factsAbove}
             traceAbove={turnTrace}
             activeSteps={turnSteps.activeSteps()}
-            activeMetrics={liveMetrics()}
             backgroundWorkSince={threadBackgroundWorkSince(current().threads.open?.id)}
             stepsOpenByDefault={showAgentSteps()}
             sendShortcut={deviceSendShortcut(props.platform)}

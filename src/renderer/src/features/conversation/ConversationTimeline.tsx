@@ -78,7 +78,6 @@ import { conversationPort } from "./conversation-port";
 import { isIncomingAgentMessage } from "./conversation-read-state";
 import { conversationRuntime } from "./conversation-runtime";
 import { useConversationViewScope } from "./conversation-scope";
-import { createLiveTurnMetrics } from "./live-turn-metrics";
 import { MarketplaceSuggestionChatCard, marketplaceSuggestionKnown } from "./MarketplaceSuggestionChatCard";
 import { McpSignInChatCard } from "./McpSignInChatCard";
 import { useMessageBackdropAction, watchAgentBackdrops } from "./message-backdrop";
@@ -707,11 +706,6 @@ export function ConversationTimeline() {
     },
   });
   const plainActivity = () => !channel && props.responseStyle === "natural";
-  const liveMetrics = createLiveTurnMetrics({
-    turnId: () => props.activeTurnId,
-    messages: () => props.messages,
-    paused: () => Boolean(props.prompt || props.approval || props.browserTakeover),
-  });
   const channelWorkingSteps = createMemo(() => (channel ? turnSteps.workingSteps(channel.workingTurns()) : []));
   const [channelActivity, setChannelActivity] = createSignal<{
     workers: ChannelWorker[];
@@ -1778,7 +1772,6 @@ export function ConversationTimeline() {
                       plain={plainActivity()}
                       outputShown={activeTurnOutputShown()}
                       activity={activeStepActivity()}
-                      metrics={liveMetrics()}
                     />
                   )}
                 </Show>

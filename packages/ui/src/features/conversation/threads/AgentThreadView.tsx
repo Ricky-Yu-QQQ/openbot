@@ -24,7 +24,6 @@ import type {
 import {
   AgentActivityIndicator,
   type AgentActivityLabel,
-  type AgentActivityMetrics,
   nextAgentActivityLabel,
 } from "@openbot/ui/features/conversation/AgentActivity";
 import {
@@ -236,7 +235,6 @@ export interface AgentThreadViewProps {
   factsAbove?: ((messageId: string) => AgentStepsFacts | undefined) | undefined;
   traceAbove?: ((messageId: string) => AgentStepsTrace) | undefined;
   activeSteps?: readonly AgentStep[] | undefined;
-  activeMetrics?: AgentActivityMetrics | null | undefined;
   backgroundWorkSince?: number | undefined;
   stepsOpenByDefault?: boolean | undefined;
   scrollRef?: ((element: HTMLElement) => void) | undefined;
@@ -980,7 +978,6 @@ export function AgentThreadView(props: AgentThreadViewProps) {
                   stepsOpenByDefault={props.stepsOpenByDefault}
                   plain={plainActivity()}
                   outputShown={turnOutputShown(task().activeTurnId)}
-                  metrics={props.activeMetrics}
                 />
               </div>
             )}

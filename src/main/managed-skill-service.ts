@@ -14,11 +14,18 @@ import { isPathInside } from "../backend/path-containment";
 const MANAGED_SKILL_SLUG = "openbot-site-hosting";
 export const SKILL_CREATOR_SKILL_SLUG = "openbot-skill-creator";
 export const DATA_SKILL_SLUG = "openbot-data";
-export const MANAGED_SKILL_SLUGS: ReadonlySet<string> = new Set([
+export const BROWSER_VAULT_SKILL_SLUG = "openbot-browser-and-vault";
+export const TEAM_DELEGATION_SKILL_SLUG = "openbot-team-delegation";
+export const ROUTINES_WAITS_SKILL_SLUG = "openbot-routines-and-waits";
+export const MANAGED_SKILL_LIST = [
   MANAGED_SKILL_SLUG,
   SKILL_CREATOR_SKILL_SLUG,
   DATA_SKILL_SLUG,
-]);
+  BROWSER_VAULT_SKILL_SLUG,
+  TEAM_DELEGATION_SKILL_SLUG,
+  ROUTINES_WAITS_SKILL_SLUG,
+] as const;
+export const MANAGED_SKILL_SLUGS: ReadonlySet<string> = new Set(MANAGED_SKILL_LIST);
 export const OWNERSHIP_MARKER = SKILL_OWNERSHIP_MARKER;
 
 const logger = createOpenBotLogger("managed-skill-service");

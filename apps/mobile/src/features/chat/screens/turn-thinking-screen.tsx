@@ -36,7 +36,6 @@ import {
   turnTimes,
   turnTraceMetrics,
 } from "../model/turn-thinking";
-import { conversationTurnOutputTokens, useLiveTurnMetrics } from "../model/use-live-turn-metrics";
 
 const FOLLOW_SLACK = 48;
 const STEP_PAGE = 30;
@@ -102,7 +101,13 @@ interface TimelineStepProps {
 
 function sameStep(left: TurnThinkingStep, right: TurnThinkingStep): boolean {
   if (left.id !== right.id || left.kind !== right.kind || left.text !== right.text) return false;
-  return left.kind !== "thought" || right.kind !== "thought" || left.streaming === right.streaming;
+  if (left.kind !== "thought" || right.kind !== "thought") return true;
+  return (
+    left.streaming === right.streaming &&
+    left.inputTokens === right.inputTokens &&
+    left.cachedInput === right.cachedInput &&
+    left.outputTokens === right.outputTokens
+  );
 }
 
 const TimelineStep = memo(
@@ -117,7 +122,22 @@ const TimelineStep = memo(
     reducedMotion,
     onLayout,
   }: TimelineStepProps) {
-    const { sourceText } = useText();
+    const text = useText();
+    const { t, sourceText, format } = text;
+    const tokenParts =
+      step.kind === "thought"
+        ? [
+            step.inputTokens === undefined
+              ? null
+              : t("mobile.chat.thinking.shortInput", { count: format.compact(step.inputTokens) }),
+            step.cachedInput === undefined
+              ? null
+              : t("mobile.chat.thinking.shortCached", { count: format.compact(step.cachedInput) }),
+            step.outputTokens === undefined
+              ? null
+              : t("mobile.chat.thinking.shortOutput", { count: format.compact(step.outputTokens) }),
+          ].filter((part): part is string => part !== null)
+        : [];
     return (
       <Animated.View
         entering={arrived ? (reducedMotion ? stepFading : stepEntering) : undefined}
@@ -140,15 +160,26 @@ const TimelineStep = memo(
         </View>
         <View className={step.kind === "thought" ? "min-w-0 flex-1 pb-5" : "min-w-0 flex-1 pb-4"}>
           {step.kind === "thought" ? (
-            <ChatMarkdown
-              body={step.text}
-              color={foreground}
-              streaming={step.streaming}
-              finished={!step.streaming}
-              animationEnabled={step.streaming}
-              selectable
-              linkFavicons={false}
-            />
+            <>
+              <ChatMarkdown
+                body={step.text}
+                color={foreground}
+                streaming={step.streaming}
+                finished={!step.streaming}
+                animationEnabled={step.streaming}
+                selectable
+                linkFavicons={false}
+              />
+              {tokenParts.length > 0 ? (
+                <Typography.Paragraph
+                  type="body-xs"
+                  className="mt-1.5 text-muted"
+                  style={{ fontVariant: ["tabular-nums"] }}
+                >
+                  {tokenParts.join(" / ")}
+                </Typography.Paragraph>
+              ) : null}
+            </>
           ) : (
             <Typography.Paragraph type="body-sm" className="text-muted">
               {sourceText(step.text)}
@@ -225,18 +256,8 @@ export function TurnThinkingScreen() {
   const times = useMemo(() => turnTimes(messages, turnId), [messages, turnId]);
   const traceMetrics = useMemo(() => turnTraceMetrics(messages, turnId), [messages, turnId]);
   const running = activeTurnId === turnId;
-  const liveOutputTokens = useMemo(
-    () => (running ? conversationTurnOutputTokens(messages, turnId) : 0),
-    [messages, running, turnId],
-  );
-  const liveMetrics = useLiveTurnMetrics(running ? turnId : null, liveOutputTokens, false);
   const elapsed = useElapsedSeconds(times?.startedAt ?? null, running);
   const seconds = running ? elapsed : times ? Math.round((times.endedAt - times.startedAt) / 1000) : null;
-  const displayedTtftMs = running ? (liveMetrics?.firstTokenMs ?? null) : (traceMetrics?.firstTokenMs ?? null);
-  const displayedSpeed = running
-    ? (liveMetrics?.estimatedTokensPerSecond ?? null)
-    : (traceMetrics?.tokensPerSecond ?? null);
-  const speedEstimated = running;
   const reducedMotion = useReducedMotion();
   const [foreground, muted, accent, rail] = useThemeColor(["foreground", "muted", "accent", "separator"]);
   const needsEarlier = hasOlder && !turnStartLoaded(messages, turnId);
@@ -401,9 +422,15 @@ export function TurnThinkingScreen() {
               {agent ? `${agent.name} · ${status}` : status}
             </Typography.Paragraph>
           </View>
-          {displayedTtftMs !== null || displayedSpeed !== null ? (
+          {!running &&
+          traceMetrics !== null &&
+          (traceMetrics.firstTokenMs !== null ||
+            traceMetrics.tokensPerSecond !== null ||
+            traceMetrics.inputTokens !== null ||
+            traceMetrics.cachedInput !== null ||
+            traceMetrics.outputTokens !== null) ? (
             <View className="mb-4 flex-row flex-wrap gap-2">
-              {displayedTtftMs !== null ? (
+              {traceMetrics.firstTokenMs !== null ? (
                 <View className="rounded-xl border border-separator bg-control/60 px-3 py-1.5">
                   <Typography.Paragraph type="body-xs" className="text-muted">
                     {t("mobile.chat.thinking.ttft")}
@@ -413,11 +440,11 @@ export function TurnThinkingScreen() {
                     className="font-medium text-foreground"
                     style={{ fontVariant: ["tabular-nums"] }}
                   >
-                    {formatTurnMetricDuration(displayedTtftMs, text)}
+                    {formatTurnMetricDuration(traceMetrics.firstTokenMs, text)}
                   </Typography.Paragraph>
                 </View>
               ) : null}
-              {displayedSpeed !== null ? (
+              {traceMetrics.tokensPerSecond !== null ? (
                 <View className="rounded-xl border border-separator bg-control/60 px-3 py-1.5">
                   <Typography.Paragraph type="body-xs" className="text-muted">
                     {t("mobile.chat.thinking.speed")}
@@ -427,7 +454,49 @@ export function TurnThinkingScreen() {
                     className="font-medium text-foreground"
                     style={{ fontVariant: ["tabular-nums"] }}
                   >
-                    {formatTurnTokenRate(displayedSpeed, speedEstimated, text)}
+                    {formatTurnTokenRate(traceMetrics.tokensPerSecond, text)}
+                  </Typography.Paragraph>
+                </View>
+              ) : null}
+              {traceMetrics.inputTokens !== null ? (
+                <View className="rounded-xl border border-separator bg-control/60 px-3 py-1.5">
+                  <Typography.Paragraph type="body-xs" className="text-muted">
+                    {t("mobile.chat.thinking.inputTokens")}
+                  </Typography.Paragraph>
+                  <Typography.Paragraph
+                    type="body-sm"
+                    className="font-medium text-foreground"
+                    style={{ fontVariant: ["tabular-nums"] }}
+                  >
+                    {text.format.compact(traceMetrics.inputTokens)}
+                  </Typography.Paragraph>
+                </View>
+              ) : null}
+              {traceMetrics.cachedInput !== null ? (
+                <View className="rounded-xl border border-separator bg-control/60 px-3 py-1.5">
+                  <Typography.Paragraph type="body-xs" className="text-muted">
+                    {t("mobile.chat.thinking.cachedInput")}
+                  </Typography.Paragraph>
+                  <Typography.Paragraph
+                    type="body-sm"
+                    className="font-medium text-foreground"
+                    style={{ fontVariant: ["tabular-nums"] }}
+                  >
+                    {text.format.compact(traceMetrics.cachedInput)}
+                  </Typography.Paragraph>
+                </View>
+              ) : null}
+              {traceMetrics.outputTokens !== null ? (
+                <View className="rounded-xl border border-separator bg-control/60 px-3 py-1.5">
+                  <Typography.Paragraph type="body-xs" className="text-muted">
+                    {t("mobile.chat.thinking.outputTokens")}
+                  </Typography.Paragraph>
+                  <Typography.Paragraph
+                    type="body-sm"
+                    className="font-medium text-foreground"
+                    style={{ fontVariant: ["tabular-nums"] }}
+                  >
+                    {text.format.compact(traceMetrics.outputTokens)}
                   </Typography.Paragraph>
                 </View>
               ) : null}

@@ -24,7 +24,6 @@ import { latestVisibleAgentMessageId } from "./conversation-read-state";
 import { conversationRuntime } from "./conversation-runtime";
 import { useConversationViewScope } from "./conversation-scope";
 import type { SideThread } from "./conversation-types";
-import { createLiveTurnMetrics } from "./live-turn-metrics";
 import { useThreadMarketplaceSuggestionCard } from "./MarketplaceSuggestionChatCard";
 import { useThreadMcpSignInCard } from "./McpSignInChatCard";
 import { useMessageBackdropAction } from "./message-backdrop";
@@ -102,11 +101,6 @@ export function ConversationSideThread(props: { threadId: string; resizer: JSX.E
     agents: () => view.agents,
   });
   const showAgentSteps = useShowAgentSteps();
-  const liveMetrics = createLiveTurnMetrics({
-    turnId: () => thread()?.task.activeTurnId,
-    messages: () => messages,
-    paused: () => waitsForAnswer() || thread()?.approval !== undefined,
-  });
   const compactMessageActions = useCompactMessageActions();
   const bubbleStyle = useChatBubbleStyle();
   const { appFocused } = usePlatform();
@@ -310,7 +304,6 @@ export function ConversationSideThread(props: { threadId: string; resizer: JSX.E
             factsAbove={turnSteps.factsAbove}
             traceAbove={turnTrace}
             activeSteps={turnSteps.activeSteps()}
-            activeMetrics={liveMetrics()}
             backgroundWorkSince={threadBackgroundWorkSince(current().thread.task?.id)}
             stepsOpenByDefault={showAgentSteps()}
             onCopyMessage={(message) => void copyMessage(message)}

@@ -1234,6 +1234,8 @@ try {
     return { sessions: [first.threadId, continued.threadId] };
   });
 
+  const fourSteps = (label: string) => [`step-1 ${label}`, `step-2 ${label}`, `step-3 ${label}`, `step-4 ${label}`];
+
   await check("a finish check that finds missing work continues the request with the gap in the note", async () => {
     const agent = await createAgent("Checked");
     const mark = loggedTurns().length;
@@ -1244,7 +1246,7 @@ try {
         { verdict: "continue", missing: "Fix the lint errors in c.ts, then run the lint again." },
         { verdict: "done" },
       )} ${plan(
-        { steps: [], commands: ["biome check a.ts b.ts"], answer: "I fixed a.ts and b.ts." },
+        { steps: [], commands: fourSteps("biome check a.ts b.ts"), answer: "I fixed a.ts and b.ts." },
         { steps: [], commands: ["biome check c.ts"], answer: "I fixed c.ts. The lint passes." },
       )}`,
     );
@@ -1291,7 +1293,7 @@ try {
     const gap: Verdict = { verdict: "continue", missing: "Fix the next file." };
     const turn = (index: number): FakeTurn => ({
       steps: [],
-      commands: [`fix file-${index}.ts`],
+      commands: index === 1 ? fourSteps(`fix file-${index}.ts`) : [`fix file-${index}.ts`],
       answer: `I fixed file-${index}.ts.`,
     });
     const id = await send(
@@ -1341,7 +1343,7 @@ try {
     let checks = loggedChecks().length;
     const first = await send(
       stopped.id,
-      `Fix the stopped files. ${verdicts(slow("Fix the stopped rest."))} ${plan({ steps: [], commands: ["fix a.ts"], answer: "I fixed a.ts." })}`,
+      `Fix the stopped files. ${verdicts(slow("Fix the stopped rest."))} ${plan({ steps: [], commands: fourSteps("fix a.ts"), answer: "I fixed a.ts." })}`,
     );
     await waitFor("the slow check", () => loggedChecks().length > checks);
     const turnId = turnsSince(mark)[0]?.turnId;
@@ -1356,7 +1358,7 @@ try {
     checks = loggedChecks().length;
     const second = await send(
       queued.id,
-      `Fix the queued files. ${verdicts(slow("Fix the queued rest."))} ${plan({ steps: [], commands: ["fix b.ts"], answer: "I fixed b.ts." })}`,
+      `Fix the queued files. ${verdicts(slow("Fix the queued rest."))} ${plan({ steps: [], commands: fourSteps("fix b.ts"), answer: "I fixed b.ts." })}`,
     );
     await waitFor("the slow check", () => loggedChecks().length > checks);
     const next = await send(queued.id, "Use tabs.");
@@ -1377,7 +1379,7 @@ try {
     const task = await runCauseEffect(
       current.service.startTask({
         agentId: sided.id,
-        text: `Fix the thread files. ${verdicts(slow("Fix the thread rest."))} ${plan({ steps: [], commands: ["fix c.ts"], answer: "I fixed c.ts." })}`,
+        text: `Fix the thread files. ${verdicts(slow("Fix the thread rest."))} ${plan({ steps: [], commands: fourSteps("fix c.ts"), answer: "I fixed c.ts." })}`,
       }),
     );
     await waitFor("the slow check", () => loggedChecks().length > checks);
@@ -1392,19 +1394,20 @@ try {
     return { checks: loggedChecks().length - checks };
   });
 
-  await check("a done or user verdict, a bad answer, or a turn with no tool ends the request", async () => {
+  await check("a done or user verdict, a bad answer, or a turn with fewer than 4 tools ends the request", async () => {
     const agent = await createAgent("Settled");
     const cases: { name: string; verdict: Verdict; commands: string[]; checks: number }[] = [
-      { name: "done", verdict: { verdict: "done" }, commands: ["bun test"], checks: 1 },
+      { name: "done", verdict: { verdict: "done" }, commands: fourSteps("bun test"), checks: 1 },
       {
         name: "user",
         verdict: { verdict: "user", missing: "Ask which account to use." },
-        commands: ["gh auth status"],
+        commands: fourSteps("gh auth status"),
         checks: 1,
       },
-      { name: "blocked", verdict: { verdict: "blocked" }, commands: ["curl https://example.com"], checks: 1 },
-      { name: "no JSON", verdict: "The request looks finished to me.", commands: ["ls"], checks: 1 },
-      { name: "continue with no gap", verdict: { verdict: "continue" }, commands: ["ls"], checks: 1 },
+      { name: "blocked", verdict: { verdict: "blocked" }, commands: fourSteps("curl https://example.com"), checks: 1 },
+      { name: "no JSON", verdict: "The request looks finished to me.", commands: fourSteps("ls"), checks: 1 },
+      { name: "continue with no gap", verdict: { verdict: "continue" }, commands: fourSteps("ls"), checks: 1 },
+      { name: "low tool", verdict: { verdict: "continue", missing: "Do more." }, commands: ["ls"], checks: 0 },
       { name: "no tool", verdict: { verdict: "continue", missing: "Do more." }, commands: [], checks: 0 },
     ];
     const results = [];
@@ -1475,7 +1478,7 @@ try {
     const id = await send(
       agent.id,
       `Fix a.ts and b.ts. ${verdicts({ verdict: "continue", missing: "Fix b.ts: the request asked for it." })} ${plan(
-        { steps: [], commands: ["edit a.ts"], answer: offer },
+        { steps: [], commands: fourSteps("edit a.ts"), answer: offer },
         { steps: [], commands: ["edit b.ts"], answer: "I fixed b.ts." },
       )}`,
     );
@@ -1490,7 +1493,7 @@ try {
       agent.id,
       `Clean the cache. ${verdicts({ verdict: "user" })} ${plan({
         steps: [],
-        commands: ["du -sh cache"],
+        commands: fourSteps("du -sh cache"),
         answer: "The cache holds 4 GB. Do you want me to delete it?",
       })}`,
     );

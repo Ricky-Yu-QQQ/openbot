@@ -51,6 +51,14 @@ export interface TraceLabels {
 
 type TimedStep = { step: AgentStep; at: number };
 
+function stepTokens(step: ConversationTurnTrace["steps"][number]) {
+  return {
+    ...(step.inputTokens === undefined ? {} : { inputTokens: step.inputTokens }),
+    ...(step.cachedInput === undefined ? {} : { cachedInput: step.cachedInput }),
+    ...(step.outputTokens === undefined ? {} : { outputTokens: step.outputTokens }),
+  };
+}
+
 function toolBody(progressText: string, command: string): string | undefined {
   if (command) {
     return progressText && progressText !== command ? `${progressText}\n\n${command}` : command;
@@ -97,6 +105,7 @@ function storedSpans(
         failed,
         start,
         end,
+        ...stepTokens(step),
       });
     } else if (step.kind === "tool") {
       const text = step.text ?? "";
@@ -135,6 +144,7 @@ function storedSpans(
         failed,
         start,
         end,
+        ...stepTokens(step),
       });
     }
   }
@@ -350,6 +360,11 @@ export function createTurnSteps(deps: {
       const { sent, replies, memory, answerBodies } = sources();
       const { timed, stored, ran, answerAt, turnStart, turnEnd } = turn;
       const answerBody = answerBodies.get(turnId);
+      const derivedInputTokens =
+        stored?.inputTokens ??
+        (stored?.tokens !== undefined && stored?.outputTokens !== undefined
+          ? Math.max(0, stored.tokens - (stored.cachedInput ?? 0) - stored.outputTokens)
+          : undefined);
       const spans: TraceSpan[] = [
         {
           id: "turn",
@@ -365,6 +380,7 @@ export function createTurnSteps(deps: {
                 tokens: analyticsTokens({ processedTokens: stored.tokens, cachedInput: stored.cachedInput ?? null }),
                 ...(stored.cachedInput === undefined ? {} : { cachedInput: stored.cachedInput }),
               }),
+          ...(derivedInputTokens === undefined ? {} : { inputTokens: derivedInputTokens }),
           ...(stored?.outputTokens === undefined ? {} : { outputTokens: stored.outputTokens }),
           ...(stored?.firstTokenMs === undefined ? {} : { firstTokenMs: stored.firstTokenMs }),
           ...(stored?.generationMs === undefined ? {} : { generationMs: stored.generationMs }),

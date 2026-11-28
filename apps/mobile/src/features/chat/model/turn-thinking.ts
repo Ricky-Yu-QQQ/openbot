@@ -9,11 +9,22 @@ import { isTurnThought, type TurnStepLine, type TurnStepLines } from "@/features
 import { messageTime } from "./message-time";
 
 export type TurnThinkingStep =
-  | { id: string; kind: "thought"; text: string; createdAt: string; streaming: boolean }
+  | {
+      id: string;
+      kind: "thought";
+      text: string;
+      createdAt: string;
+      streaming: boolean;
+      inputTokens?: number | undefined;
+      cachedInput?: number | undefined;
+      outputTokens?: number | undefined;
+    }
   | { id: string; kind: "progress"; text: string };
 
 export interface TurnTraceMetrics {
   firstTokenMs: number | null;
+  inputTokens: number | null;
+  cachedInput: number | null;
   outputTokens: number | null;
   tokensPerSecond: number | null;
   tokens: number | null;
@@ -24,11 +35,25 @@ export function turnTraceMetrics(messages: readonly ConversationMessage[], turnI
     const trace = messages[index]?.turnId === turnId ? messages[index]?.trace : undefined;
     if (!trace) continue;
     const firstTokenMs = trace.firstTokenMs ?? null;
+    const cachedInput = trace.cachedInput ?? null;
     const outputTokens = trace.outputTokens ?? null;
+    const inputTokens =
+      trace.inputTokens ??
+      (trace.tokens !== undefined && trace.outputTokens !== undefined
+        ? Math.max(0, trace.tokens - (trace.cachedInput ?? 0) - trace.outputTokens)
+        : null);
     const tokensPerSecond = traceOutputTokensPerSecond(trace);
     const tokens = trace.tokens ?? null;
-    if (firstTokenMs === null && outputTokens === null && tokensPerSecond === null && tokens === null) return null;
-    return { firstTokenMs, outputTokens, tokensPerSecond, tokens };
+    if (
+      firstTokenMs === null &&
+      inputTokens === null &&
+      cachedInput === null &&
+      outputTokens === null &&
+      tokensPerSecond === null &&
+      tokens === null
+    )
+      return null;
+    return { firstTokenMs, inputTokens, cachedInput, outputTokens, tokensPerSecond, tokens };
   }
   return null;
 }
@@ -39,18 +64,18 @@ export function turnThinkingSteps(
   lines: readonly TurnStepLine[] = [],
 ): TurnThinkingStep[] {
   const thoughts = messages.filter((message) => message.turnId === turnId && isTurnThought(message));
+  const trace = messages.findLast((message) => message.turnId === turnId && message.trace !== undefined)?.trace;
+  const traceStepsById = new Map((trace?.steps ?? []).map((step) => [step.id, step]));
   const known = new Set(thoughts.map((message) => message.id));
   const byThought = new Map<string | null, TurnThinkingStep[]>();
   const resolvedLines =
     lines.length > 0
       ? lines
-      : (messages
-          .findLast((message) => message.turnId === turnId && message.trace !== undefined)
-          ?.trace?.steps.flatMap((step): TurnStepLine[] =>
-            step.kind === "tool" && step.text?.trim()
-              ? [{ id: `${turnId}:trace:${step.id}`, text: step.text, after: null }]
-              : [],
-          ) ?? []);
+      : (trace?.steps.flatMap((step): TurnStepLine[] =>
+          step.kind === "tool" && step.text?.trim()
+            ? [{ id: `${turnId}:trace:${step.id}`, text: step.text, after: null }]
+            : [],
+        ) ?? []);
   for (const line of resolvedLines) {
     const after = line.after !== null && known.has(line.after) ? line.after : null;
     const group = byThought.get(after) ?? [];
@@ -60,12 +85,16 @@ export function turnThinkingSteps(
   const linesAfter = (id: string | null) => byThought.get(id) ?? [];
   const steps = [...linesAfter(null)];
   for (const message of thoughts) {
+    const traced = traceStepsById.get(message.id);
     steps.push({
       id: message.id,
       kind: "thought",
       text: message.text.trim(),
       createdAt: message.createdAt,
       streaming: message.status === "streaming",
+      ...(traced?.inputTokens === undefined ? {} : { inputTokens: traced.inputTokens }),
+      ...(traced?.cachedInput === undefined ? {} : { cachedInput: traced.cachedInput }),
+      ...(traced?.outputTokens === undefined ? {} : { outputTokens: traced.outputTokens }),
     });
     steps.push(...linesAfter(message.id));
   }

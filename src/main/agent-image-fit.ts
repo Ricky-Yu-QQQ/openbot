@@ -1,10 +1,12 @@
 import { type NativeImage, nativeImage } from "electron";
 import type { ImageFitResult } from "../backend/agent/image-reader";
 
-const MAX_EDGE = 2048;
-const MAX_KEPT_BYTES = 3 * 1024 * 1024;
+const MAX_EDGE = 1280;
+const MAX_KEPT_BYTES = 512 * 1024;
 const MAX_PIXELS = 120_000_000;
 const SCREENSHOT_JPEG_QUALITY = 85;
+const IMAGE_JPEG_QUALITY = 82;
+const IMAGE_JPEG_FALLBACK_QUALITY = 70;
 export const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
 const STORED_PIXEL: Record<number, (x: number, y: number, width: number, height: number) => [number, number]> = {
@@ -56,10 +58,16 @@ export function fitImageForAgent(bytes: Uint8Array): ImageFitResult {
       : source;
   const fitted = upright(resized, orientation);
   const encodedPng = png ? fitted.toPNG() : null;
-  const encoded = encodedPng && encodedPng.length <= MAX_KEPT_BYTES ? encodedPng : fitted.toJPEG(85);
+  const keepPng = encodedPng !== null && encodedPng.length <= MAX_KEPT_BYTES;
+  const encodedJpeg = keepPng ? null : fitted.toJPEG(IMAGE_JPEG_QUALITY);
+  const encoded = keepPng
+    ? encodedPng
+    : encodedJpeg && encodedJpeg.length <= MAX_KEPT_BYTES
+      ? encodedJpeg
+      : fitted.toJPEG(IMAGE_JPEG_FALLBACK_QUALITY);
   const size = fitted.getSize();
   return {
-    dataUrl: `data:image/${encoded === encodedPng ? "png" : "jpeg"};base64,${encoded.toString("base64")}`,
+    dataUrl: `data:image/${keepPng ? "png" : "jpeg"};base64,${encoded.toString("base64")}`,
     width: size.width,
     height: size.height,
     sourceWidth,

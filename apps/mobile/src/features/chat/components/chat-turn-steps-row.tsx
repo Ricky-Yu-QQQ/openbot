@@ -27,12 +27,12 @@ export function formatTurnMetricDuration(ms: number, text: Pick<MobileText, "t" 
   return turnDuration(seconds, text);
 }
 
-export function formatTurnTokenRate(rate: number, estimated: boolean, text: Pick<MobileText, "t" | "format">): string {
+export function formatTurnTokenRate(rate: number, text: Pick<MobileText, "t" | "format">): string {
   const formatted = text.format.number(rate, {
     minimumFractionDigits: 0,
     maximumFractionDigits: rate < 10 ? 1 : 0,
   });
-  return text.t(estimated ? "mobile.chat.thinking.estimatedSpeed" : "mobile.chat.thinking.tokensPerSecond", {
+  return text.t("mobile.chat.thinking.tokensPerSecond", {
     rate: formatted,
   });
 }
@@ -51,7 +51,7 @@ export function ChatTurnStepsRow({
   const duration = summary.seconds === null ? null : turnDuration(summary.seconds, text);
   const speed =
     summary.tokensPerSecond !== undefined && summary.tokensPerSecond !== null
-      ? formatTurnTokenRate(summary.tokensPerSecond, false, text)
+      ? formatTurnTokenRate(summary.tokensPerSecond, text)
       : summary.firstTokenMs !== undefined && summary.firstTokenMs !== null
         ? text.t("mobile.chat.thinking.ttftInline", { duration: formatTurnMetricDuration(summary.firstTokenMs, text) })
         : null;

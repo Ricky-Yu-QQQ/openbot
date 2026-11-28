@@ -41,21 +41,19 @@ export class GrokAgentClient extends AcpAgentClient {
         usedDiscoveryCwd = cwd;
         return cwd;
       });
+    const grokHome = () => grokHomeDirectory({ ...process.env, ...agentEnvironment?.() });
     super(cli, requestTimeoutMs, {
       provider: "grok",
-      flavor: discoveryCwd
-        ? {
-            ...GROK_ACP_FLAVOR,
-            sessionFiles: (_argv, sessionId) =>
-              usedDiscoveryCwd
-                ? grokDiscoverySessionFiles(
-                    grokHomeDirectory({ ...process.env, ...agentEnvironment?.() }),
-                    usedDiscoveryCwd,
-                    sessionId,
-                  )
-                : [],
-          }
-        : GROK_ACP_FLAVOR,
+      flavor: {
+        ...GROK_ACP_FLAVOR,
+        lastSentInstructions: (cwd, sessionId) => readGrokLastSentInstructions(grokHome(), cwd, sessionId),
+        ...(discoveryCwd
+          ? {
+              sessionFiles: (_argv, sessionId) =>
+                usedDiscoveryCwd ? grokDiscoverySessionFiles(grokHome(), usedDiscoveryCwd, sessionId) : [],
+            }
+          : {}),
+      },
       ...(discoveryCwd ? { discoveryCwd } : {}),
       ...(confinement
         ? {
@@ -74,16 +72,32 @@ export class GrokAgentClient extends AcpAgentClient {
         "--no-auto-update",
         ...(profileGeneration === "media"
           ? [
+              "--no-plan",
               "--no-subagents",
               "--disable-web-search",
+              "--disallowed-tools",
+              GROK_NON_MEDIA_TOOLS.join(","),
               ...GROK_NON_MEDIA_TOOLS.flatMap((tool) => ["--deny", tool]),
               "--deny",
               "mcp__*",
             ]
           : profileGeneration
-            ? ["--tools=", "--deny", "*", "--no-subagents", "--disable-web-search"]
-            : // Grok asks OpenBot before a tool that needs approval, and the agent's access decides.
-              ["--permission-mode", "default"]),
+            ? [
+                "--no-plan",
+                "--no-subagents",
+                "--disable-web-search",
+                "--disallowed-tools",
+                GROK_ALL_BUILTIN_TOOLS.join(","),
+                "--deny",
+                "*",
+              ]
+            : [
+                "--no-plan",
+                "--disallowed-tools",
+                GROK_MAIN_DISALLOWED_TOOLS.join(","),
+                "--permission-mode",
+                "default",
+              ]),
         "agent",
         "stdio",
       ],
@@ -112,6 +126,27 @@ function grokDiscoverySessionFiles(grokHome: string, cwd: string, sessionId: str
   return [join(grokHome, "sessions", encodeURIComponent(cwd), sessionId)];
 }
 
+const HUMAN_RULES_OPEN = "<human_rules>\n";
+const HUMAN_RULES_CLOSE = "\n</human_rules>";
+
+function readTaggedBody(raw: string, openTag: string, closeTag: string): string | null {
+  const start = raw.lastIndexOf(openTag);
+  if (start === -1) return null;
+  const bodyStart = start + openTag.length;
+  const end = raw.indexOf(closeTag, bodyStart);
+  return end !== -1 ? raw.slice(bodyStart, end) : null;
+}
+
+export function readGrokLastSentInstructions(grokHome: string, cwd: string, sessionId: string): string | null {
+  if (!GROK_SESSION_ID.test(sessionId)) return null;
+  const sessionDir = join(grokHome, "sessions", encodeURIComponent(cwd), sessionId);
+  try {
+    const systemPrompt = readOptionalFile(join(sessionDir, "system_prompt.txt"));
+    if (systemPrompt) return readTaggedBody(systemPrompt, HUMAN_RULES_OPEN, HUMAN_RULES_CLOSE);
+  } catch {}
+  return null;
+}
+
 const GROK_NON_MEDIA_TOOLS = [
   "run_terminal_command",
   "read_file",
@@ -135,6 +170,26 @@ const GROK_NON_MEDIA_TOOLS = [
   "send_feedback",
   "web_search",
   "web_fetch",
+  "update_goal",
+  "spawn_subagent",
+  "wait_commands_or_subagents",
+] as const;
+
+const GROK_MEDIA_TOOLS = ["image_gen", "image_edit", "image_to_video", "reference_to_video"] as const;
+
+const GROK_ALL_BUILTIN_TOOLS = [...GROK_NON_MEDIA_TOOLS, ...GROK_MEDIA_TOOLS] as const;
+
+const GROK_MAIN_DISALLOWED_TOOLS = [
+  ...GROK_MEDIA_TOOLS,
+  "scheduler_create",
+  "scheduler_delete",
+  "scheduler_list",
+  "monitor",
+  "workflow",
+  "enter_plan_mode",
+  "exit_plan_mode",
+  "update_goal",
+  "send_feedback",
 ] as const;
 
 const GROK_FEATURE_SWITCHES: ReadonlyArray<{ key: string; env: string }> = [
@@ -142,6 +197,11 @@ const GROK_FEATURE_SWITCHES: ReadonlyArray<{ key: string; env: string }> = [
   { key: "workflows.enabled", env: "GROK_WORKFLOWS" },
   { key: "features.turn_summary", env: "GROK_TURN_SUMMARY" },
   { key: "compat.claude.skills", env: "GROK_CLAUDE_SKILLS_ENABLED" },
+  { key: "compat.cursor.skills", env: "GROK_CURSOR_SKILLS_ENABLED" },
+  { key: "compat.codex.skills", env: "GROK_CODEX_SKILLS_ENABLED" },
+  { key: "compat.claude.rules", env: "GROK_CLAUDE_RULES_ENABLED" },
+  { key: "compat.cursor.rules", env: "GROK_CURSOR_RULES_ENABLED" },
+  { key: "compat.codex.rules", env: "GROK_CODEX_RULES_ENABLED" },
 ];
 
 function grokFeatureEnvironment(env: NodeJS.ProcessEnv, home = homedir()): Record<string, string> {

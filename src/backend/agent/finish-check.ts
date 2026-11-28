@@ -123,8 +123,23 @@ export function finishCheckPrompt(input: FinishCheckInput): string {
   ].join("\n");
 }
 
+export const FINISH_CHECK_MIN_TOOL_STEPS = 4;
+
 export function finishCheckGap(result: FinishCheckResult): string | null {
   if (result.verdict !== "continue") return null;
   const missing = result.missing?.trim();
   return missing ? clip(missing, MISSING_CHARACTERS) : null;
+}
+
+export function shouldRunFinishCheck(input: {
+  toolSteps: readonly ConversationTraceStep[];
+  plan: ConversationPlan | null;
+  promisesWork: boolean;
+  awaitsEarlierRequest: boolean;
+  continuing: boolean;
+}): boolean {
+  if (input.continuing || input.awaitsEarlierRequest || input.promisesWork) return true;
+  if (input.plan?.steps.some((step) => step.status !== "completed")) return true;
+  if (input.toolSteps.some((step) => step.failed)) return true;
+  return input.toolSteps.length >= FINISH_CHECK_MIN_TOOL_STEPS;
 }

@@ -54,6 +54,7 @@ export interface TraceSpan {
   start: number;
   end: number | null;
   tokens?: number;
+  inputTokens?: number;
   cachedInput?: number;
   outputTokens?: number;
   firstTokenMs?: number;
@@ -188,6 +189,7 @@ function unfinished(span: TraceSpan): TraceSpan {
   const {
     failed: _failed,
     tokens: _tokens,
+    inputTokens: _inputTokens,
     cachedInput: _cachedInput,
     outputTokens: _outputTokens,
     firstTokenMs: _firstTokenMs,
@@ -196,6 +198,33 @@ function unfinished(span: TraceSpan): TraceSpan {
     ...open
   } = span;
   return { ...open, end: null };
+}
+
+function hasSpanTokens(span: TraceSpan): boolean {
+  return span.inputTokens !== undefined || span.cachedInput !== undefined || span.outputTokens !== undefined;
+}
+
+function sumTreeMetric(
+  roots: readonly TraceSpan[],
+  children: ReadonlyMap<string | null, TraceSpan[]>,
+  read: (span: TraceSpan) => number | undefined,
+): number | null {
+  const visit = (span: TraceSpan): number | null => {
+    const own = read(span);
+    if (own !== undefined) return own;
+    let sum: number | null = null;
+    for (const child of children.get(span.id) ?? []) {
+      const part = visit(child);
+      if (part !== null) sum = (sum ?? 0) + part;
+    }
+    return sum;
+  };
+  let total: number | null = null;
+  for (const root of roots) {
+    const part = visit(root);
+    if (part !== null) total = (total ?? 0) + part;
+  }
+  return total;
 }
 
 function formatDuration(ms: number, format: TextValue["format"]): string {
@@ -319,7 +348,23 @@ export function TraceWaterfall(props: TraceWaterfallProps) {
 
   const bodyOf = (row: TraceRow) => (row.parent ? undefined : row.span.body?.trim() || undefined);
   const errorOf = (row: TraceRow) => (row.parent || !row.span.failed ? undefined : row.span.error);
-  const hasDetail = (row: TraceRow) => bodyOf(row) !== undefined || errorOf(row) !== undefined;
+  const metricsOf = (row: TraceRow) => {
+    if (row.parent || !hasSpanTokens(row.span)) return undefined;
+    const durationMs =
+      row.span.end !== null ? Math.max(0, row.span.end - row.span.start) : Math.max(0, view().now - row.span.start);
+    const speed =
+      row.span.outputTokens !== undefined && row.span.outputTokens > 0 && row.span.end !== null
+        ? tokensPerSecond(row.span.outputTokens, durationMs, 100)
+        : null;
+    return {
+      inputTokens: row.span.inputTokens,
+      cachedInput: row.span.cachedInput,
+      outputTokens: row.span.outputTokens,
+      speed,
+    };
+  };
+  const hasDetail = (row: TraceRow) =>
+    bodyOf(row) !== undefined || errorOf(row) !== undefined || metricsOf(row) !== undefined;
   const detailOpen = (row: TraceRow) => hasDetail(row) && state.expandedDetails[row.span.id] === true;
   const toggleDetail = (id: string) =>
     setState((draft) => {
@@ -388,20 +433,18 @@ export function TraceWaterfall(props: TraceWaterfallProps) {
 
   const totals = createMemo(() => {
     const children = tree();
-    let cost: number | null = null;
-    let tokens: number | null = null;
-    let cachedInput: number | null = null;
-    let outputTokens: number | null = null;
+    const roots = children.get(null) ?? [];
+    const cost = sumTreeMetric(roots, children, (span) => span.costUsd);
+    const tokens = sumTreeMetric(roots, children, (span) => span.tokens);
+    const inputTokens = sumTreeMetric(roots, children, (span) => span.inputTokens);
+    const cachedInput = sumTreeMetric(roots, children, (span) => span.cachedInput);
+    const outputTokens = sumTreeMetric(roots, children, (span) => span.outputTokens);
     let generationMs: number | null = null;
     let firstTokenMs: number | null = null;
     let modelCalls = 0;
     let toolCalls = 0;
     let errors = 0;
     for (const span of view().spans) {
-      if (span.costUsd !== undefined) cost = (cost ?? 0) + span.costUsd;
-      if (span.tokens !== undefined) tokens = (tokens ?? 0) + span.tokens;
-      if (span.cachedInput !== undefined) cachedInput = (cachedInput ?? 0) + span.cachedInput;
-      if (span.outputTokens !== undefined) outputTokens = (outputTokens ?? 0) + span.outputTokens;
       if (span.generationMs !== undefined) generationMs = (generationMs ?? 0) + span.generationMs;
       if (span.firstTokenMs !== undefined)
         firstTokenMs = firstTokenMs === null ? span.firstTokenMs : Math.min(firstTokenMs, span.firstTokenMs);
@@ -412,7 +455,7 @@ export function TraceWaterfall(props: TraceWaterfallProps) {
     }
     const durationMs = generationMs !== null && generationMs > 0 ? generationMs : range().duration;
     const speed = outputTokens !== null && outputTokens > 0 ? tokensPerSecond(outputTokens, durationMs, 100) : null;
-    return { cost, tokens, cachedInput, firstTokenMs, speed, modelCalls, toolCalls, errors };
+    return { cost, tokens, inputTokens, cachedInput, outputTokens, firstTokenMs, speed, modelCalls, toolCalls, errors };
   });
 
   const subtreeCost = createMemo(() => {
@@ -511,10 +554,24 @@ export function TraceWaterfall(props: TraceWaterfallProps) {
   const running = createMemo(() => view().spans.some((span) => span.end === null));
   const showNow = () => state.replay !== null || running();
 
-  const barLabel = (span: TraceSpan) => {
-    const duration = formatDuration(spanEnd(span, view().now) - span.start, format);
+  const formatSpanTokens = (span: TraceSpan) => {
+    const parts: string[] = [];
+    if (span.inputTokens !== undefined)
+      parts.push(t("chat.trace.shortInput", { count: format.compact(span.inputTokens) }));
+    if (span.cachedInput !== undefined)
+      parts.push(t("chat.trace.shortCached", { count: format.compact(span.cachedInput) }));
+    if (span.outputTokens !== undefined)
+      parts.push(t("chat.trace.shortOutput", { count: format.compact(span.outputTokens) }));
+    return parts.join(" / ");
+  };
+
+  const barLabel = (row: TraceRow) => {
+    const { span } = row;
+    const parts = [formatDuration(spanEnd(span, view().now) - span.start, format)];
+    if (!row.parent && hasSpanTokens(span)) parts.push(formatSpanTokens(span));
     const cost = subtreeCost().get(span.id);
-    return cost === null || cost === undefined ? duration : `${duration} · ${formatCost(cost, format)}`;
+    if (cost !== null && cost !== undefined) parts.push(formatCost(cost, format));
+    return parts.join(" · ");
   };
 
   const toggle = (id: string) =>
@@ -636,6 +693,8 @@ export function TraceWaterfall(props: TraceWaterfallProps) {
   const formatShownSpeed = (rate: number) =>
     t("chat.trace.tokensPerSecond", { rate: formatTurnMetricRate(rate, format) });
 
+  const hasBreakdown = () => totals().inputTokens !== null || totals().outputTokens !== null;
+
   const rowView = (row: () => TraceRow) => {
     const detailId = createUniqueId();
     const open = () => detailOpen(row());
@@ -645,7 +704,7 @@ export function TraceWaterfall(props: TraceWaterfallProps) {
           row={row()}
           open={matches() !== null || !state.collapsed[row().span.id]}
           slowest={slowestId() === row().span.id}
-          label={barLabel(row().span)}
+          label={barLabel(row())}
           start={position(row().span.start)}
           end={position(spanEnd(row().span, view().now))}
           segments={rowSegments(row())}
@@ -660,12 +719,13 @@ export function TraceWaterfall(props: TraceWaterfallProps) {
           hasDetail={hasDetail(row())}
           detailOpen={open()}
           detailId={detailId}
-          hasErrorOnly={bodyOf(row()) === undefined && errorOf(row()) !== undefined}
+          hasErrorOnly={bodyOf(row()) === undefined && metricsOf(row()) === undefined && errorOf(row()) !== undefined}
           onToggleDetail={() => toggleDetail(row().span.id)}
         />
         <Show when={open()}>
           <TraceSpanDetail
             id={detailId}
+            metrics={metricsOf(row())}
             body={bodyOf(row())}
             error={errorOf(row())}
             mono={row().span.icon === "command"}
@@ -724,11 +784,34 @@ export function TraceWaterfall(props: TraceWaterfallProps) {
         <Show when={totals().cost}>
           {(cost) => <TraceTotal label={t("chat.trace.cost")} value={cost()} format={formatShownCost} />}
         </Show>
-        <Show when={totals().tokens || totals().cachedInput}>
-          <TraceTotal label={t("chat.trace.tokens")} value={totals().tokens ?? 0} format={format.compact} />
-        </Show>
-        <Show when={totals().cachedInput}>
-          {(cached) => <TraceTotal label={t("chat.trace.cachedInput")} value={cached()} format={format.compact} />}
+        <Show
+          when={hasBreakdown()}
+          fallback={
+            <>
+              <Show when={totals().tokens || totals().cachedInput}>
+                <TraceTotal label={t("chat.trace.tokens")} value={totals().tokens ?? 0} format={format.compact} />
+              </Show>
+              <Show when={totals().cachedInput}>
+                {(cached) => (
+                  <TraceTotal label={t("chat.trace.cachedInput")} value={cached()} format={format.compact} />
+                )}
+              </Show>
+            </>
+          }
+        >
+          <Show when={totals().inputTokens !== null}>
+            <TraceTotal label={t("chat.trace.inputTokens")} value={totals().inputTokens ?? 0} format={format.compact} />
+          </Show>
+          <Show when={totals().cachedInput !== null}>
+            <TraceTotal label={t("chat.trace.cachedInput")} value={totals().cachedInput ?? 0} format={format.compact} />
+          </Show>
+          <Show when={totals().outputTokens !== null}>
+            <TraceTotal
+              label={t("chat.trace.outputTokens")}
+              value={totals().outputTokens ?? 0}
+              format={format.compact}
+            />
+          </Show>
         </Show>
         <TraceTotal label={t("chat.trace.llmCalls")} value={totals().modelCalls} format={format.number} />
         <TraceTotal label={t("chat.trace.toolCalls")} value={totals().toolCalls} format={format.number} />
@@ -1100,14 +1183,23 @@ function TraceRowView(props: {
   );
 }
 
+interface TraceSpanMetrics {
+  inputTokens?: number | undefined;
+  cachedInput?: number | undefined;
+  outputTokens?: number | undefined;
+  speed: number | null;
+}
+
 function TraceSpanDetail(props: {
   id: string;
+  metrics?: TraceSpanMetrics | undefined;
   body: string | undefined;
   error: string | undefined;
   mono: boolean;
   depth: number;
   onHeight: (height: number) => void;
 }) {
+  const { t, format } = useText();
   const observer = new ResizeObserver((entries) => {
     for (const entry of entries) if (entry.target instanceof HTMLElement) props.onHeight(entry.target.offsetHeight);
   });
@@ -1115,6 +1207,38 @@ function TraceSpanDetail(props: {
   const rowStyle = () => ({ "--trace-depth": String(props.depth) });
   return (
     <div id={props.id} class="trace-span-detail-row" style={rowStyle()} ref={(element) => observer.observe(element)}>
+      <Show when={props.metrics}>
+        {(metrics) => (
+          <dl class="trace-span-metrics">
+            <Show when={metrics().inputTokens !== undefined}>
+              <div class="trace-span-metric">
+                <dt class="trace-span-metric-label">{t("chat.trace.inputTokens")}</dt>
+                <dd class="trace-span-metric-value">{format.compact(metrics().inputTokens ?? 0)}</dd>
+              </div>
+            </Show>
+            <Show when={metrics().cachedInput !== undefined}>
+              <div class="trace-span-metric">
+                <dt class="trace-span-metric-label">{t("chat.trace.cachedInput")}</dt>
+                <dd class="trace-span-metric-value">{format.compact(metrics().cachedInput ?? 0)}</dd>
+              </div>
+            </Show>
+            <Show when={metrics().outputTokens !== undefined}>
+              <div class="trace-span-metric">
+                <dt class="trace-span-metric-label">{t("chat.trace.outputTokens")}</dt>
+                <dd class="trace-span-metric-value">{format.compact(metrics().outputTokens ?? 0)}</dd>
+              </div>
+            </Show>
+            <Show when={metrics().speed !== null}>
+              <div class="trace-span-metric">
+                <dt class="trace-span-metric-label">{t("chat.trace.speed")}</dt>
+                <dd class="trace-span-metric-value">
+                  {t("chat.trace.tokensPerSecond", { rate: formatTurnMetricRate(metrics().speed ?? 0, format) })}
+                </dd>
+              </div>
+            </Show>
+          </dl>
+        )}
+      </Show>
       <Show when={props.body}>
         {(body) => (
           <div class="trace-span-body" data-mono={props.mono ? "" : undefined} dir="auto">

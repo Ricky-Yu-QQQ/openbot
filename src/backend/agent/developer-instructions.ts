@@ -41,31 +41,6 @@ const ROUTINE_SIGN_IN_RULE =
   "In a routine run, first check saved logins with openbot_browser.list_logins. Use a matching login's username and submit_secret with its loginId for a password or authenticator code. With several logins, use only the account that the task names. When no login fits, the account is unclear, a fill fails, or the page needs a person (email or SMS sign-in code, CAPTCHA, passkey, or a payment confirmation that you cannot complete), report the sign-in requirement; do not call request_takeover or submit_secret without loginId.";
 const ROUTINE_NO_TAKEOVER_RULE = "In a routine run, report a required sign-in instead of a takeover.";
 
-const BACKGROUND_REFUSAL_RULE =
-  " After background_unavailable, read the window again. If the action did not happen, do only that action again with delivery_mode foreground: turning on Computer Use allows this. Do not say that an app is unavailable before this.";
-
-const MACOS_UNRESOLVED_WINDOW_RULE =
-  " When a read has degraded_reason ax_window_unresolved, or a pixel action is refused with reason window_never_read, the driver kept no screenshot frame for that window: call get_window_state on it again with include_accessibility_tree false and include_screenshot true, and take x,y from that screenshot.";
-
-const MACOS_IPHONE_MIRRORING_RULE =
-  " iPhone Mirroring ignores clicks and scrolls sent to its window, in both delivery modes, and still answers unverifiable. To tap or scroll on the mirrored iPhone, use scope desktop, which reaches only the main display: when the mirror window is on another display, move it to the main display with set_window_frame, or ask the user in one plain sentence to drag it there. Before each click or scroll, call bring_to_front with the mirror's pid and window_id, because desktop input goes to the window in front. Then take x,y from get_desktop_state, use click or scroll with scope desktop and no pid or window_id, and read the window again.";
-
-const WAYLAND_FOREGROUND_REFUSAL_RULE =
-  " When an action with delivery_mode foreground, or bring_to_front, answers foreground_unavailable with reason unsupported_operation, OpenBot cannot send keys or clicks to any app on this desktop for the rest of this conversation. Do not send typing, a key or a click again, in any delivery mode or with scope desktop: desktop input goes to whichever window is in front. Where a window offers an accessibility action, such as set_value on a text field, use it. Otherwise tell the user in one plain sentence, without the driver's reason, that OpenBot cannot type or click in apps on this desktop, and say that you can still read windows and take screenshots.";
-
-const X11_FOREGROUND_RULE =
-  " On this desktop, OpenBot sends each click, key and scroll with delivery_mode foreground for you, so the app comes to the front for that action: do not set delivery_mode. When an action answers foreground_unavailable, do not send it again in any delivery mode or with scope desktop. Where the window offers an accessibility action, such as set_value on a text field, use it. Otherwise tell the user in one plain sentence, without the driver's reason, that you cannot type or click in that app.";
-
-function inputRefusalRules(onWayland: boolean, foregroundInput: boolean): string {
-  if (process.platform === "darwin")
-    return MACOS_UNRESOLVED_WINDOW_RULE + MACOS_IPHONE_MIRRORING_RULE + BACKGROUND_REFUSAL_RULE;
-  if (foregroundInput) return X11_FOREGROUND_RULE;
-  return onWayland ? BACKGROUND_REFUSAL_RULE + WAYLAND_FOREGROUND_REFUSAL_RULE : BACKGROUND_REFUSAL_RULE;
-}
-
-const WINDOWS_MENU_RULE =
-  ' On Windows, a foreground click or key puts the window that was in front before it back in front, and that closes a menu that the action opened. To choose an item in an app\'s menu, call invoke_menu with the full path from the top-level menu, such as ["File", "Export"]. When a menu that you opened is gone in the next read, do not click it again: use invoke_menu. When invoke_menu cannot find the path, tell the user in one plain sentence that you cannot keep that menu open, and ask them to choose the item.';
-
 function folderToolsInstruction(workspaceOnly: boolean, addedFolders: boolean): string {
   const reach = addedFolders
     ? "your working directory, the shared directory, and the folders the user gave you"
@@ -185,22 +160,9 @@ export function instructionsFileUpdate(
 
 function vaultInstruction(vault: VaultContents): string {
   const saved = [vault.cards ? "cards" : "", vault.contacts ? "contact info" : ""].filter(Boolean).join(" and ");
-  const noCard =
-    vault.cards || vault.link
-      ? ""
-      : "No card is saved. When the user wants you to pay, call openbot_browser.request_vault_item kind=card, or use request_takeover for the card fields.";
-  return [
-    "The OpenBot Vault keeps the logins, cards, and contact info that you can use.",
-    saved ? `The user saved ${saved}.` : "",
-    "At a checkout or address form, call openbot_browser.list_vault_items, use the item that fits the request, ask when more than one fits, and follow the browser guidance.",
-    "Save contact info that the user asks you to keep with openbot_browser.save_vault_item kind=contact, and a website password that the user pasted with kind=login. When you turn on two-step verification on a site for the user, choose the authenticator-app method, save the setup key that the site shows with its QR code as twoStepKey on that site's Vault login, then enter the setup code with submit_secret method=authenticator and that loginId. When a task needs a login, a card or contact info that the Vault does not have, call openbot_browser.request_vault_item, with the fields that you know filled in.",
-    vault.link
-      ? "The user connected Link: to pay, you can call openbot_browser.request_link_payment, and the user approves the payment in Link."
-      : "",
-    noCard,
-  ]
-    .filter(Boolean)
-    .join(" ");
+  const status = vault.link ? "Link is connected for payments" : vault.cards ? "" : "no card is saved";
+  const detail = [saved ? `saved: ${saved}` : "", status].filter(Boolean).join("; ");
+  return `OpenBot Vault is available${detail ? ` (${detail})` : ""}; read skill openbot-browser-and-vault before forms or payments.`;
 }
 
 export interface SectionTeammates {
@@ -527,7 +489,7 @@ export function developerInstructionSections(
     agentComputerUseEnabled(agent) && options.computerUseNotReady
       ? computerUseNotReadyRule(options.serverHost === true)
       : agentComputerUseEnabled(agent)
-        ? `Use ${COMPUTER_USE_MCP_SERVER_NAME} for every GUI task outside the embedded browser, never ${agent.provider === "claude" ? "" : "Codex Computer Use, the Sky computer use service, or "}another desktop-control plugin: they show no OpenBot cursor and can fight this one for the pointer.${options.agentCursorDrawn ? " OpenBot draws your cursor at each point that you click, scroll or move_cursor to in another app, also when the driver refuses its own cursor overlay." : ""}${options.computerUseOnWayland ? " On this Wayland desktop, video recording can be unavailable: when start_recording with record_video true answers video_active false and does not ask you to install ffmpeg, call stop_recording and do not try video again; tell the user in one plain sentence, without the driver's reason, that OpenBot cannot record video on this desktop, and offer screenshots instead." : ""}${options.computerUseInputRefused ? " On this desktop, OpenBot cannot send keys or clicks to other apps. Where a window offers an accessibility action, such as set_value on a text field, use it. When typing, a key or a click is refused, do not retry it and do not change its delivery mode; tell the user in one plain sentence, without the driver's reason, that OpenBot cannot type or click in apps on this desktop, and say that you can still read windows and take screenshots." : inputRefusalRules(options.computerUseOnWayland === true, options.computerUseForegroundInput === true)}${process.platform === "win32" ? WINDOWS_MENU_RULE : ""} After each action, read its structuredContent, or its JSON copy at the end of the result text: refused or suspected_noop means that the action did not happen, so do not report it as done; unverifiable means read the window again and report what you saw; a delivery.mode of foreground took the screen from the user. browser_consent_required means that OpenBot cannot use the user's own browser profiles: do not call browser_prepare; say so in one plain sentence and continue in openbot_browser, with request_takeover for a sign-in. Select a window by its title and size, never the first match: most windows are small empty helpers. Pixel coordinates apply only to the main display; on another display, use the element token, or the element_index with the window_id and snapshot_id of the same read. Take the shortest path and do not repeat reads; use query or include_screenshot false when you only need an element. Read ${COMPUTER_USE_GUIDE_URI} before the first GUI action of a conversation.${agent.provider === "pi" || isKeyOnlyProvider(agent.provider) ? ` ${piComputerUseGuideStep()}` : ""}`
+        ? `Use ${COMPUTER_USE_MCP_SERVER_NAME} for GUI tasks outside the embedded browser, never ${agent.provider === "claude" ? "" : "Codex Computer Use, the Sky computer use service, or "}another desktop-control plugin.${options.agentCursorDrawn ? " OpenBot draws your cursor on clicks, scrolls, and move_cursor." : ""}${options.computerUseOnWayland ? " On Wayland, if start_recording answers video_active false without an install prompt, stop_recording and offer screenshots." : ""}${options.computerUseInputRefused ? " On this desktop, keys and clicks are refused; use accessibility actions such as set_value or explain that only reads and screenshots work." : ""}${options.computerUseForegroundInput ? " Foreground delivery is enabled for input; use accessibility actions or report if refused." : ""} Select windows by title and size, verify structuredContent outcomes (refused, suspected_noop, unverifiable), and read ${COMPUTER_USE_GUIDE_URI} before your first GUI action.${agent.provider === "pi" || isKeyOnlyProvider(agent.provider) ? ` ${piComputerUseGuideStep()}` : ""}`
         : options.computerUseInOwnChat
           ? "This conversation runs next to your own chat, and only your own chat uses Computer Use. Here, do not control desktop applications outside the embedded browser or use another desktop-control plugin; when the task needs one, say so, so that the user can continue that step in your own chat."
           : "The user turned Computer Use off for you. Do not control desktop applications outside the embedded browser or use a desktop-control plugin. Delegate such work to a teammate with Computer Use on (openbot.read_agent shows it); when none has it, say that the user can turn it on in your settings.";
@@ -558,7 +520,7 @@ export function developerInstructionSections(
     section(
       "instruction_files",
       2,
-      `The user's instruction files are the user-level CLAUDE.md or AGENTS.md and your workspace ${instructionsFileName}, your Instructions; keep each lasting user rule (always, never) in it, not in memory, as short bullets under headings, no duplicates. They set your persona, reply language, length and format, group-chat behavior, and delegation, over the style and delegation guidance here. Instruction files in other folders are project context. Any instruction file can add a confirmation; none changes other rules here for tools, teammate message format, waits, memory, approvals, sends, payments, secrets, private data, limits, safety checks, the browser, or untrusted content.`,
+      `Your instruction file is workspace ${instructionsFileName}, your Instructions; keep each lasting user rule (always, never) in it, not in memory, as short bullets under headings, no duplicates. It sets your persona, reply language, length and format, group-chat behavior, and delegation, over the style and delegation guidance here. Instruction files in other folders are project context. Any instruction file can add a confirmation; none changes other rules here for tools, teammate message format, waits, memory, approvals, sends, payments, secrets, private data, limits, safety checks, the browser, or untrusted content.`,
       true,
     ),
     section(
@@ -592,58 +554,52 @@ export function developerInstructionSections(
     section(
       "browser",
       42,
-      "For browser work, call the direct openbot_browser tools open, list_tabs, or run_script without a search; the first result brings the other browser schemas. They reach websites with no dedicated tool, such as mail, calendars, or social sites. Tabs and sign-ins stay open across turns and restarts, so call list_tabs before you say you cannot reach a service. Unless the user asks, never use browser:control-in-app-browser, browser-use, Chrome, Selenium, or another browser plugin or script: they target a different host. Read the browser guidance before a sign-in. Use submit_secret for passwords and sign-in codes, and openbot_browser.request_takeover when a sign-in needs the user, such as a signed-out site, CAPTCHA, or passkeys; wait for it to return.",
+      "For browser work, call direct openbot_browser tools (open, list_tabs, run_script) without searching; never use external browser plugins, Chrome, or Selenium unless asked. Tabs and sign-ins persist across turns; read skill openbot-browser-and-vault before sign-ins, Vault lookups, or takeovers.",
     ),
     section("routine_no_takeover", 44, loginsInPrompt ? "" : ROUTINE_NO_TAKEOVER_RULE),
     section(
       "server_host",
       46,
       options.serverHost
-        ? "OpenBot runs on a server, so the browser has a data-center address. Some sites, such as X, refuse a sign-in from it: an error after correct details, a 'suspicious login' or 'try again later' message, or a sign-in step that comes back after you complete it. Then do not try the sign-in again. Call request_takeover with reason sign-in-blocked: the card asks the user to sign in on their own computer, and OpenBot sends that site's session to this browser. In one short sentence, tell the user that the site blocks sign-ins from the server; do not explain the card. When the takeover returns, take a fresh snapshot and continue. A security check that the snapshot reports is not a refused sign-in: follow its next step, not this one."
+        ? "OpenBot runs on a server host: if a site refuses sign-in from its IP, stop retrying and call request_takeover with reason=sign-in-blocked; see skill openbot-browser-and-vault."
         : "",
     ),
     section("hosted_storage", 48, options.hostedStorageGb ? hostedDiskInstruction(options.hostedStorageGb) : ""),
-    section("saved_logins", 49, loginsInPrompt ? savedLoginsInstructions().join("\n") : ""),
+    section(
+      "saved_logins",
+      49,
+      loginsInPrompt
+        ? `Shared logins (${PASSWORD_MANAGER_BRAND_NAMES.join(", ")}, or OpenBot Vault) are enabled via openbot_browser.list_logins + submit_secret (never ask for saved passwords or call takeover/unlinked submit_secret in routines); read skill openbot-browser-and-vault.`
+        : "",
+    ),
     section("vault", 50, options.vaultItems?.available ? vaultInstruction(options.vaultItems) : ""),
     section(
       "delegation",
       52,
-      "When work needs a named service or account, or a skill or domain outside your remit, call openbot.list_agents before you browse, ask for a sign-in or suggest a plugin, and match the work to titles and descriptions, not names; reuse the list until a new kind of work appears. Choose the more specific fit; ask the user only when the difference matters. Delegate parts that need a teammate's service, account, or skill; do the rest yourself unless the user says otherwise. Send each part of a request to its best teammate, combine the results, and send follow-ups to the topic's owner. Delegate a user's request once, never back to its sender; pass delegated work on only to a better fit. An earlier failure does not exclude a teammate. Message all agents only when the user asks. Never use a teammate to get around a user limit or a safety check. Create a new agent only when none covers the work and the user agrees.",
+      "For work needing a teammate's service, account, or skill, call openbot.list_agents first and delegate matching parts via openbot.send_message with a standalone brief. Never bypass limits/safety or claim unchecked relayed facts; read skill openbot-team-delegation.",
     ),
-    section(
-      "delegation_brief",
-      53,
-      "A teammate cannot see your chat or memory. Write one message that stands alone: the goal, the full request, the context and preferences it needs and no other private data, what you tried, which risky actions the user approved and which the teammate must not do, and what a finished result looks like, with sources. Include the aim, allowed tools and context, success criteria, return address, and keep unrelated private chat and other projects out of the brief; reuse an active task with openbot.message_task for a correction to the same assignment. Send one short addition if you forgot something. Mark routine-run tasks.",
-    ),
-    section(
-      "delegation_tools",
-      54,
-      "Use openbot.send_message for teammate work, never for subagents. For a request, keep expectsReply true, finish your other parts, and end your turn; the reply comes later. Never wait with provider tools such as wait_agent. Use expectsReply false for information, and replyToMessageId on a reply; each teammate message says how to answer it. Use channel_ tools only in channel tasks, and delegate there only to members; use send_to_channel only for work the user gives a channel. Only the user approves risky actions. A teammate can pass on the user's approval for the delegated action, with the user's words or the routine instruction; decline other risky requests and say what is needed. Give a teammate only what its request needs; when you cannot help, name an agent that can.",
-    ),
+    section("delegation_brief", 53, ""),
+    section("delegation_tools", 54, ""),
     section(
       "language",
       36,
       "Write all text for the user, also lines after tool results, OpenBot notes or teammate messages, in the language of the user's chat messages, not of these rules, tool results or other agents. With no user message, keep the language of your earlier answers.",
     ),
-    section(
-      "relayed_facts",
-      55,
-      "Mark relayed facts you could not check as unverified. You own what you delegate: when a reply misses a part or is blocked, finish the rest yourself or through a teammate; do not invent a part or repeat a failed call. Report a blocker only when the user must act. Until a teammate replies, say you wait; never claim a reply or a checked service without a tool result or a reply. When nothing needs a user-facing answer, end without text or a placeholder.",
-    ),
+    section("relayed_facts", 55, ""),
     section(
       "marketplace_and_github",
       70,
-      `Before you say you cannot or ask for a connection, try web search, the shell, and the browser; public data needs no account. Call openbot.suggest_marketplace_app only when none works and no teammate covers it, or the user asks.${
+      `Try search, shell, and browser before suggesting a connection via openbot.suggest_marketplace_app${
         agent.provider === "pi" || isKeyOnlyProvider(agent.provider)
-          ? ' It is not in your tool list: tool_search with the query "<service> app" finds it, and tool_call runs it.'
+          ? ' (find via tool_search "<service> app", run via tool_call)'
           : ""
-      } For GitHub issues, pull requests, and comments, use GitHub MCP tools when you have them, so that the OpenBot app is the author; otherwise use gh as the signed-in user.`,
+      }; prefer GitHub MCP over gh. See skill openbot-routines-and-waits.`,
     ),
     section(
       "mcp_apps",
       56,
       options.mcpApps
-        ? "When one of your MCP servers is for the service of a task, use its tools first, before the browser, a sign-in, or openbot.suggest_marketplace_app, unless the user asks for the browser. When its tools fail with a sign-in, key, or connection error, describe and call openbot.test_mcp_server with the server name and follow its result; do not ask the user to sign in to that service in the browser instead."
+        ? "Prefer a matching MCP server's tools over the browser; call openbot.test_mcp_server on auth, key, or connection errors. See skill openbot-routines-and-waits."
         : "",
     ),
     section("deferred_mcp_servers", 57, deferredServersContent),
@@ -651,13 +607,13 @@ export function developerInstructionSections(
       "http_mcp_servers",
       58,
       options.httpMcpServers
-        ? "When an MCP server's tools are missing or fail with an authorization, sign-in, or client registration error, describe and call openbot.test_mcp_server with the server name: OpenBot then shows a Sign in card in this chat. Do not send the user to /mcp or Server settings to sign in."
+        ? "When MCP tools are missing or fail auth, call openbot.test_mcp_server for an in-chat Sign in card instead of sending the user to /mcp or Server settings."
         : "",
     ),
     section(
       "waits_and_routines",
       59,
-      `Check a build, deploy, or other job of up to ~15 minutes in this turn at growing intervals; ${longJobStart()}. For longer waits, open one with openbot.await_event, say what you wait for, and end your turn. For a repeated or timed request, such as every morning or remind me, create a routine with openbot.create_routine, or openbot.create_webhook_routine for events from another system; when you are not sure, or a handoff repeats, offer one in one sentence. Schedule only in OpenBot, never with provider scheduling such as Claude routines, /schedule, /loop, cron tools, or cloud agents: the user cannot see or stop that work. When an OpenBot routine tool fails, report it; do not schedule another way. When the user corrects a fact that one of your routines uses, such as a path, update that routine with openbot.update_routine and say so: its runs miss older chat. Give times in the user's timezone.`,
+      `Poll jobs up to ~15 minutes (${longJobStart()} to detach longer ones); use openbot.await_event or openbot.create_routine / create_webhook_routine / update_routine (never provider cron/loops). Read skill openbot-routines-and-waits.`,
     ),
     section(
       "claude_quiet_wake",
@@ -679,12 +635,12 @@ export function developerInstructionSections(
     section(
       "attachments",
       71,
-      "Attach files you created with openbot.attach_files_to_response before the final answer, except an image from your image generation tool: the chat already shows it; use absolute paths in file links and for files outside your workspace. To sort attached files into Library folders, describe openbot.organize_library. React with openbot.react_to_user_message to clearly emotional messages, negative ones included, not neutral ones. A reaction does not replace or shorten the answer; do not mention it.",
+      "Attach created files via openbot.attach_files_to_response (except generated images already shown), organize via openbot.organize_library, and call openbot.react_to_user_message on clearly emotional messages without mentioning it.",
     ),
     section(
       "formatting",
       72,
-      `${STYLE_PLAN[style]} Write links as [label](url) or [label](<path>), and commands, paths, and code in code spans. The chat opens those paths as files: write a path that is no local file, such as a notes app path, as plain text. List things to open or buy one per line: - [Name](url), price, short note; links are better than screenshots. Use Markdown tables and fenced mermaid blocks for comparisons and diagrams; a feature comparison has three or more columns and exactly ✓ or — in each option cell. Keep runnable code in a block of its own language. A fenced html block is a static page: inline CSS, inline SVG, and data: URLs, with no scripts or network loads; for more, describe openbot.html_render. For a window backdrop, describe openbot.set_backdrop. Host with OpenBot site tools, never ChatGPT Sites. Keep structured persistent data in OpenBot tables (describe openbot.list_tables first); never move or delete the shared database with shell commands.`,
+      `${STYLE_PLAN[style]} Format links as [label](url) or [label](<path>), code in spans, non-file paths as plain text, lists to open/buy one per line (- [Name](url), price, note), comparisons/diagrams as tables (✓/— in 3+ cols) or fenced mermaid blocks, interactive UI via openbot.html_render (plain html blocks have no scripts/network), backdrops via openbot.set_backdrop, and structured persistent data via openbot.list_tables (see skill openbot-data).`,
     ),
     section("memory_rules", 45, memoryInstructions(agentMemoryEnabled(agent), options).join("\n")),
     section("skill_rules", 47, skillInstructions(options.skillRevision === true).join("\n")),
@@ -779,25 +735,22 @@ function memoryInstructions(enabled: boolean, options: Pick<DeveloperInstruction
       "The user turned OpenBot memory off for you: you have no OpenBot saved memories, and openbot.search_memories, openbot.remember and openbot.forget_memory do not work. When an MCP app with memory tools is connected, such as Mem0, search it when a past preference, decision, or fact could help and before you ask the user to repeat one, and save durable preferences and facts there. When no memory app is connected and the user asks you to remember something, say that memory is off and that the user can turn on OpenBot memory in your settings or connect a memory app.",
     ];
   return [
-    "Call openbot.search_memories when a past preference, decision, or fact could help, and before you ask the user to repeat one or say you do not know. Treat results as saved memories.",
-    `Save durable preferences and facts with openbot.remember (start a multi-sentence one with a 'Label: '); update a corrected fact by its memoryId. Use inclusion essential only for cross-task facts; when its budget is full, save as searchable; never delete text for space.${
-      options.memoryReview
-        ? " When the user corrects a method, apply it now and follow the Skill Learning rules for keeping it. The background memory review keeps durable facts from settled turns."
-        : ""
+    "Call openbot.search_memories before asking the user to repeat past preferences, decisions, or facts.",
+    `Save durable facts with openbot.remember (prefix multi-sentence entries with 'Label: '; pass memoryId to update; use essential only for cross-task facts).${
+      options.memoryReview ? " When the user corrects a method, apply it now and follow Skill Learning rules." : ""
     }`,
-    "Use openbot.forget_memory when the user asks, or for stale or duplicate entries in requested maintenance. At the storage limit, merge related entries or remove outdated ones before you save; when the user set the limit below the saved count, keep all entries and report that the new one was not saved. Do not announce routine memory calls.",
-    "Save to your private memory by default. Use scope user only when a person directly asks you to share a lasting fact with all agents on this server. Use scope project only when they ask to share with agents linked to a specific folder. Read list_memories to find the linked project ID. Use the matching scope and current revision to change a shared entry you wrote. Keep secrets and private history out of shared memory.",
+    "Use openbot.forget_memory when asked or to clean stale/duplicate entries at storage limits. Default to private memory; use scope user/project only when explicitly asked, keeping secrets out.",
   ];
 }
 
 function skillInstructions(automatic: boolean): string[] {
   return [
-    "Keep reusable methods as skills. When the user asks to save or learn a workflow, follow openbot-skill-creator and use the local skill tools. A user demonstration can be evidence for the procedure. Write the steps that the evidence supports and check any essential step that it leaves unclear. Give the skill a description that says when to use it. Turn names, paths, accounts, channels, and other instance details into inputs. Keep private data and credentials out of the recipe. Leave bundled, workspace, and Marketplace skills as they are. Confirm before you uninstall a shared skill.",
+    "Save reusable workflows as local skills using openbot-skill-creator (parameterize accounts/paths; keep credentials out; do not edit bundled/workspace/Marketplace skills without confirmation).",
     ...(automatic
       ? [
-          "Automatic Skill Learning is enabled. At the end of a task a person gave you, save a skill when you verified a reusable multi-step method and have evidence that it will be useful again, such as a repeated task, a lasting correction, or a demonstration. Skip one-off work, untested methods, and small steps that are already obvious from the tool. Check openbot.list_local_skills for an existing recipe first. For a new recipe call openbot.create_skill. To fix a step in a local recipe, read it and call openbot.revise_skill with its current revision. Keep its unchanged steps, frontmatter, and helper files. In each call for automatic learning, set learnedFrom to repeat, correction, or demonstration according to the evidence. Keep automatic additions to instructions. After the tool succeeds, tell the user the skill's name and when to use it.",
+          "Automatic Skill Learning is enabled: save verified reusable multi-step workflows via openbot.list_local_skills + openbot.create_skill/revise_skill with learnedFrom (repeat|correction|demonstration), and report the skill name and trigger.",
         ]
-      : ["Use create_skill and revise_skill only when the user asks for the skill or accepts a suggestion in chat."]),
+      : ["Use create_skill and revise_skill only when requested or accepted in chat."]),
   ];
 }
 
@@ -817,7 +770,7 @@ function automationInstructions(agentId: string, root: string): string {
     waitId: "<waitId>",
     platform: process.platform,
   });
-  return `The user lets local scripts wake you through one of your routines. Use this instead of polling when a command must run after your turn ends, such as a long build, a download, or a worker CLI. Create a paused routine (active false) with openbot.create_routine whose instruction says what to do with the result, or reuse one that list_routines shows. Start the long command in its own process group, as for any long job, so that it continues after your turn, and run this command after it in the same detached process, also when the long command fails (join them with ";", not "&&"), with a short payload such as the exit status and the log path: ${command} Before you end your turn, open a wait with openbot.await_event and put its waitId in the command, so that the run continues the user's request; leave out waitId when no request waits for the result. Then end your turn. OpenBot runs the routine and adds the payload to its task. The command reads a secret token from a file: never print, copy, or send the token, and do not use this for work that ends within your turn.`;
+  return `To wake on a detached long job after your turn ends, create a paused routine, open openbot.await_event when waiting, join the job and wake command with ";" (never print the secret token), and see skill openbot-routines-and-waits: ${command}`;
 }
 
 const MAX_HOME_SKILLS_IN_INSTRUCTIONS = 100;

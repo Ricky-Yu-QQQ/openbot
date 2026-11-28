@@ -76,6 +76,7 @@ import {
   type FinishCheckInput,
   type FinishCheckResult,
   finishCheckGap,
+  shouldRunFinishCheck,
 } from "./finish-check";
 import { readCapturedSteps } from "./handoff-tool-steps";
 import type { ImageGenRuntime } from "./image-gen-runtime";
@@ -135,7 +136,7 @@ import {
   toThreadItem,
 } from "./thread-items";
 import { type ToolOutcome, TurnTraces, traceMessage } from "./turn-traces";
-import { collectProviderUsage } from "./usage-collection";
+import { codexStepUsage, collectProviderUsage } from "./usage-collection";
 import { USAGE_LIMIT_METHOD, type UsageLimitGate } from "./usage-limit-gate";
 
 const logger = createOpenBotLogger("turn-lifecycle");
@@ -1627,6 +1628,34 @@ export class TurnLifecycle {
             usage.estimated === true,
             isAgentContextCategories(usage.categories) ? usage.categories : undefined,
           );
+        if (source.provider === "codex") {
+          const turnId = getString(params, "turnId");
+          const step = turnId ? codexStepUsage(params) : null;
+          if (turnId && step) this.#traces.recordStepUsage(turnId, step.usage, { callKey: step.callKey || null });
+        }
+        return;
+      }
+      case "openbot/step-usage": {
+        const turnId = getString(params, "turnId");
+        const usage = getRecord(params, "usage");
+        if (!turnId || !usage) return;
+        const inputTokens =
+          typeof usage.inputTokens === "number" && Number.isSafeInteger(usage.inputTokens) && usage.inputTokens >= 0
+            ? usage.inputTokens
+            : 0;
+        const cachedInput =
+          typeof usage.cachedInput === "number" && Number.isSafeInteger(usage.cachedInput) && usage.cachedInput >= 0
+            ? usage.cachedInput
+            : 0;
+        const outputTokens =
+          typeof usage.outputTokens === "number" && Number.isSafeInteger(usage.outputTokens) && usage.outputTokens >= 0
+            ? usage.outputTokens
+            : 0;
+        this.#traces.recordStepUsage(
+          turnId,
+          { inputTokens, cachedInput, outputTokens },
+          { itemId: getString(params, "itemId"), callKey: getString(params, "callKey") },
+        );
         return;
       }
       case "openbot/turn-continues": {
@@ -2631,10 +2660,17 @@ export class TurnLifecycle {
           this.#teammateWorksInBackground(agentId, laneTaskId));
       const turnPlan = snapshot.messages.find((message) => message.id === `${turnId}:plan`)?.plan ?? null;
       const toolSteps = trace?.steps.filter((step) => step.kind === "tool") ?? [];
+      const continuingTurn = deliveries.some(({ planContinuation }) => planContinuation !== undefined);
       const finishCheck: FinishCheckMode =
         latestAssistant === undefined ||
         this.#hooks.checkFinish === undefined ||
-        (toolSteps.length === 0 && !promisesWork(latestAssistant.text) && !awaitsEarlierRequest)
+        !shouldRunFinishCheck({
+          toolSteps,
+          plan: turnPlan,
+          promisesWork: promisesWork(latestAssistant.text),
+          awaitsEarlierRequest,
+          continuing: continuingTurn,
+        })
           ? "no"
           : continueMode;
       const proposed =
@@ -3745,22 +3781,52 @@ export class TurnLifecycle {
   ): ConversationMessage | undefined {
     const message = traceMessage(messages, turnId);
     if (!message) return undefined;
-    let usage: { tokens: number; outputTokens: number; cachedInput: number; costUsd: number | null } | null = null;
+    let usage: {
+      tokens: number;
+      inputTokens: number;
+      cachedInput: number;
+      outputTokens: number;
+      costUsd: number | null;
+    } | null = null;
     try {
       const since = new Date(Date.parse(trace.startedAt) - TURN_USAGE_MARGIN_MS).toISOString();
       usage = this.#store.database.usage.readTurnTotals(agentId, turnId, since);
     } catch (error) {
       logger.warn("The usage of a turn could not be read for its trace.", { error });
     }
-    message.trace = usage
-      ? {
-          ...trace,
-          tokens: usage.tokens,
-          cachedInput: usage.cachedInput,
-          costUsd: usage.costUsd,
-          ...(usage.outputTokens > 0 ? { outputTokens: usage.outputTokens } : {}),
-        }
-      : trace;
+    if (!usage) {
+      message.trace = trace;
+      return message;
+    }
+    const hasStepUsage = trace.steps.some(
+      (step) => step.inputTokens !== undefined || step.cachedInput !== undefined || step.outputTokens !== undefined,
+    );
+    let steps = trace.steps;
+    if (!hasStepUsage) {
+      const modelSteps = trace.steps.filter((step) => step.kind === "reasoning" || step.kind === "message");
+      if (modelSteps.length === 1) {
+        const targetId = modelSteps[0]?.id;
+        steps = trace.steps.map((step) =>
+          step.id === targetId
+            ? {
+                ...step,
+                inputTokens: usage.inputTokens,
+                cachedInput: usage.cachedInput,
+                outputTokens: usage.outputTokens,
+              }
+            : step,
+        );
+      }
+    }
+    message.trace = {
+      ...trace,
+      steps,
+      tokens: usage.tokens,
+      inputTokens: usage.inputTokens,
+      cachedInput: usage.cachedInput,
+      outputTokens: usage.outputTokens,
+      costUsd: usage.costUsd,
+    };
     return message;
   }
 

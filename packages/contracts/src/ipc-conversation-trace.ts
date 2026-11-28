@@ -15,6 +15,9 @@ export interface ConversationTraceStep {
   endedAt: string | null;
   failed?: true | undefined;
   error?: string | undefined;
+  inputTokens?: number | undefined;
+  cachedInput?: number | undefined;
+  outputTokens?: number | undefined;
 }
 
 export interface ConversationTurnTrace {
@@ -22,6 +25,7 @@ export interface ConversationTurnTrace {
   endedAt: string | null;
   steps: ConversationTraceStep[];
   tokens?: number | undefined;
+  inputTokens?: number | undefined;
   cachedInput?: number | undefined;
   outputTokens?: number | undefined;
   firstTokenMs?: number | undefined;
@@ -42,6 +46,7 @@ export function isConversationTurnTrace(value: unknown): value is ConversationTu
     value.steps.length <= CONVERSATION_TRACE_STEP_LIMIT &&
     value.steps.every(isConversationTraceStep) &&
     (value.tokens === undefined || isCount(value.tokens)) &&
+    (value.inputTokens === undefined || isCount(value.inputTokens)) &&
     (value.cachedInput === undefined || isCount(value.cachedInput)) &&
     (value.outputTokens === undefined || isCount(value.outputTokens)) &&
     (value.firstTokenMs === undefined || isCount(value.firstTokenMs)) &&
@@ -64,7 +69,10 @@ function isConversationTraceStep(value: unknown): value is ConversationTraceStep
         value.recipientAgentIds.every(isIdentifier))) &&
     isBoundedString(value.startedAt, TIME_LIMIT) &&
     isNullableBoundedString(value.endedAt, TIME_LIMIT) &&
-    (value.failed === undefined || value.failed === true)
+    (value.failed === undefined || value.failed === true) &&
+    (value.inputTokens === undefined || isCount(value.inputTokens)) &&
+    (value.cachedInput === undefined || isCount(value.cachedInput)) &&
+    (value.outputTokens === undefined || isCount(value.outputTokens))
   );
 }
 
@@ -74,26 +82,6 @@ function isCount(value: unknown): value is number {
 
 function isCost(value: unknown): value is number {
   return isNumber(value) && Number.isFinite(value) && value >= 0;
-}
-
-export function estimateTextTokens(text: string): number {
-  if (text.trim().length === 0) return 0;
-  let cjk = 0;
-  let other = 0;
-  for (let index = 0; index < text.length; index += 1) {
-    const code = text.charCodeAt(index);
-    if (
-      (code >= 0x3000 && code <= 0x9fff) ||
-      (code >= 0xac00 && code <= 0xd7af) ||
-      (code >= 0xf900 && code <= 0xfaff) ||
-      (code >= 0xff00 && code <= 0xffef)
-    ) {
-      cjk += 1;
-    } else {
-      other += 1;
-    }
-  }
-  return Math.max(1, Math.round(cjk * 0.6 + other * 0.25));
 }
 
 export function tokensPerSecond(tokens: number, durationMs: number, minDurationMs = 100): number | null {

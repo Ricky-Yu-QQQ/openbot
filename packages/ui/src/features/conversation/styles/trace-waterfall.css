@@ -1,7 +1,7 @@
 .trace {
   --trace-surface: var(--openbot-bg-surface);
   --trace-name-width: min(260px, 45cqw);
-  --trace-label-room: min(150px, 25cqw);
+  --trace-label-room: min(240px, 36cqw);
   --trace-lane-pad: var(--openbot-space-3);
   --trace-row-height: 36px;
   --trace-bar-height: 16px;
@@ -414,6 +414,35 @@
   padding-inline-start: calc(var(--openbot-space-2) + (var(--trace-depth, 0) + 1) * var(--openbot-space-4));
   border-bottom: 1px solid var(--openbot-border);
   background: var(--trace-surface);
+}
+
+.trace-span-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--openbot-space-1-5) var(--openbot-space-4);
+  margin: 0;
+  padding: var(--openbot-space-1-5) var(--openbot-space-2);
+  border: 1px solid var(--openbot-border);
+  border-radius: var(--openbot-radius-xs);
+  background: var(--openbot-bg-control);
+}
+
+.trace-span-metric {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--openbot-space-1-5);
+}
+
+.trace-span-metric-label {
+  color: var(--openbot-text-muted);
+  font-size: var(--openbot-text-xs);
+}
+
+.trace-span-metric-value {
+  margin: 0;
+  color: var(--openbot-text-primary);
+  font-size: var(--openbot-text-sm);
+  font-variant-numeric: tabular-nums;
 }
 
 .trace-span-body {
