@@ -97,6 +97,9 @@ export function skillReviewPrompt(
   ].join("\n");
 }
 
+const SKILL_LANGUAGE_RULE =
+  '- First set "language" to the language of the messages that the user typed in the chat. The agent profile, the memories, the skills, the earlier skill questions, the work steps, these rules and where the user lives do not set it. Then write the name and the message in that language.';
+
 function skillRules(automatic: boolean, canCreate: boolean): string[] {
   return [
     `First decide whether ${automatic ? "to save a skill" : "to ask the user to save a skill"}. A skill is the instructions for one class of task, done the most efficient and correct way for this user: the procedure, the tools and commands that work, their order, how the user wants the result, and the pitfalls that cost time. A later chat follows it and gets the result right the first time.`,
@@ -112,8 +115,9 @@ function skillRules(automatic: boolean, canCreate: boolean): string[] {
     '- Do not suggest: failures that depend on the environment and the user can fix, such as a missing program, package, sign-in or setting; claims that a tool or feature does not work; errors that went away in the chat (a retry that worked is the lesson, not the error); a task done once, such as "summarize this page"; and attempts that never worked. Never present failed attempts as a method.',
     `- Do not ${automatic ? "save" : "ask"} again ${automatic ? "a lesson that an earlier skill line holds" : "about a lesson that an earlier skill question asked about"}, also with another skill name or a new example of the same lesson. ${automatic ? "Save" : "Ask"} only a different lesson. Do not suggest what a listed skill already says.`,
     "- Suggest at most one skill. Most reviews have no signal and suggest none: then answer null. Never send a skill whose message says that it does not apply, that there is nothing to add, or to skip it.",
+    SKILL_LANGUAGE_RULE,
     automatic
-      ? "- Write the name and the message in the language of the user's messages in the chat, not in the language of these rules. The message is the lesson, in one to three concrete sentences: what to do in this class of task, and why. Another step writes the skill from it and the chat. Use no headings and no lists."
-      : "- Write the name and the message in the language of the user's messages in the chat, not in the language of these rules. Write the message to the user as the agent, in one to three sentences: the lesson in one concrete sentence, then the question whether to save it as the new skill or to add it to the named skill. Speak to the user as 'you' and of the agent as 'I'; never write 'the user'. Use no headings and no lists.",
+      ? "- The message is the lesson, in one to three concrete sentences: what to do in this class of task, and why. Another step writes the skill from it and the chat. Use no headings and no lists."
+      : "- Write the message to the user as the agent, in one to three sentences: the lesson in one concrete sentence, then the question whether to save it as the new skill or to add it to the named skill. Speak to the user as 'you' and of the agent as 'I'; never write 'the user'. Use no headings and no lists.",
   ];
 }

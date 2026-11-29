@@ -30,6 +30,7 @@ import type {
   AgentOutcomeProgressSummary,
   AgentOutcomeSummaryInput,
   AgentOutcomesState,
+  AgentPendingRuntime,
   AgentPlanCardSettings,
   AgentProviderId,
   AgentReasoningEffort,
@@ -53,6 +54,8 @@ import type {
   BitwardenConnectorStatus,
   BitwardenHostConnectInput,
   BranchAgentTaskInput,
+  BrowserHttpSignInInput,
+  BrowserPermissionAnswer,
   BrowserProfileList,
   BrowserProfileSummary,
   BrowserProxyList,
@@ -91,6 +94,7 @@ import type {
   HostPersonality,
   HostProviderAccounts,
   HostReleaseStatus,
+  HostRemoteChatContent,
   HostSetMessagingEnabledInput,
   HostSignalHomeSettings,
   HostSkillLearning,
@@ -226,6 +230,7 @@ import type {
   SaveEventRoutineResult,
   WebhookSecret,
 } from "@openbot/contracts/ipc-events";
+import type { AgentUsageLimits } from "@openbot/contracts/team-protocol/agent-usage-limit-v1";
 import type { ServerAppearance } from "@openbot/contracts/team-protocol/host-appearance-v1";
 import type { LiveVoiceSessionResponse, LiveVoiceStartRequest } from "@openbot/contracts/team-protocol/live-voice-v1";
 import type { QueueEditRequest } from "@openbot/contracts/team-protocol/queue-edit-v1";
@@ -245,6 +250,7 @@ import type { MobileChannelStore } from "@/features/channels/model/channel-store
 import type { MessageFileTarget } from "@/features/chat/model/message-file-target";
 import type { ProviderAdmin } from "@/features/servers/model/provider-admin";
 import type { RemoteDesktopConnection } from "@/features/workspace/components/remote-team-transport";
+import type { WorkspaceSyncCollections } from "@/features/workspace/sync/workspace-sync";
 import type { MobileConversationStore } from "./conversation-store";
 import type { LiveWorkspaceStore } from "./live-workspace-store";
 import type { PendingApproval } from "./pending-approvals";
@@ -299,6 +305,7 @@ export interface MobileAgent {
   foreignProvider?: ForeignProviderId | undefined;
   model?: AgentModelId;
   reasoningEffort?: AgentReasoningEffort;
+  pendingRuntime?: AgentPendingRuntime | undefined;
   notifications?: boolean;
   workspacePath?: string;
   id: string;
@@ -330,6 +337,8 @@ export interface MobileBrowserViewSupport {
   contextMenu: boolean;
   viewport: boolean;
   navigation: boolean;
+  permissions: boolean;
+  httpSignIn: boolean;
 }
 
 type MobileBrowserTabAction =
@@ -347,6 +356,8 @@ export interface MobileWorkspaceContextValue {
     listener: (event: BrowserViewBridgeEvent) => void,
   ) => RemoteBrowserViewSession | null;
   controlBrowserTab: (serverId: string, action: MobileBrowserTabAction) => Promise<MobileBrowserTab | null>;
+  answerBrowserPermission: (serverId: string, answer: BrowserPermissionAnswer) => Promise<void>;
+  answerBrowserHttpSignIn: (serverId: string, input: BrowserHttpSignInInput) => Promise<void>;
   respondToApproval: (serverId: string, input: RespondToApprovalInput) => Promise<void>;
   readsWholeApprovals: (serverId: string) => boolean;
   readWholeApproval: (serverId: string, approval: PendingApproval) => Promise<void>;
@@ -357,9 +368,14 @@ export interface MobileWorkspaceContextValue {
   respondToBrowserSecret: (serverId: string, input: RespondToBrowserSecretInput) => Promise<void>;
   sidebarByServer: Record<string, { layout: SidebarLayoutSnapshot | null; error: string | null }>;
   mutateSidebarLayout: (serverId: string, action: SidebarLayoutAction) => Promise<void>;
-  moveSidebarChat: (serverId: string, action: Extract<SidebarLayoutAction, { type: "move-agent" }>) => Promise<void>;
+  moveSidebarChat: (
+    serverId: string,
+    action: Extract<SidebarLayoutAction, { type: "move-agent" | "assign" }>,
+  ) => Promise<void>;
   loadQueue: (agentId: string, serverId: string) => Promise<QueueSnapshot>;
   canEditQueue: (serverId: string) => boolean;
+  loadAgentUsageLimits: (serverId: string) => Promise<AgentUsageLimits>;
+  canReadAgentUsageLimits: (serverId: string) => boolean;
   canReadModelSteering: (serverId: string) => boolean;
   canRetryMessage: (serverId: string) => boolean;
   canDeleteMessages: (serverId: string) => boolean;
@@ -376,6 +392,7 @@ export interface MobileWorkspaceContextValue {
   deleteMessage: (serverId: string, target: MessageDeleteTarget) => Promise<void>;
   interruptTurn: (agentId: string, turnId: string, serverId?: string) => Promise<void>;
   channelStore: MobileChannelStore;
+  syncCollections: WorkspaceSyncCollections;
   servers: MobileServer[];
   reorderServers: (serverIds: string[]) => boolean;
   memberCountByServer: Readonly<Record<string, number>>;
@@ -470,6 +487,10 @@ export interface MobileWorkspaceContextValue {
   canManageBrowsingMemory: (serverId: string) => boolean;
   loadBrowsingMemory: (serverId: string) => Promise<HostBrowsingMemory>;
   setBrowsingMemory: (enabled: boolean, serverId: string) => Promise<HostBrowsingMemory>;
+  canManageRemoteChatContent: (serverId: string) => boolean;
+  servesRemoteChatContent: (serverId: string) => boolean;
+  loadRemoteChatContent: (serverId: string) => Promise<HostRemoteChatContent>;
+  setRemoteChatContent: (enabled: boolean, serverId: string) => Promise<HostRemoteChatContent>;
   canManageServerPersonality: (serverId: string) => boolean;
   servesServerPersonality: (serverId: string) => boolean;
   loadServerPersonality: (serverId: string) => Promise<HostPersonality>;
@@ -595,6 +616,7 @@ export interface MobileWorkspaceContextValue {
   testMcpServer: (config: McpServerConfig, serverId: string) => Promise<McpTestResult>;
   canRelayMcpSignIn: (serverId: string) => boolean;
   macAppsUnavailable: (serverId: string) => boolean;
+  hostLoadsPluginCatalog: (serverId: string) => boolean;
   canEditUiBlockPreview: (serverId: string) => boolean;
   mcpSignInRelay: (serverId: string) => McpSignInRelay;
   listMcpSignIns: (serverId: string) => Promise<McpSignInState[]>;
@@ -882,6 +904,7 @@ export type MobileWorkspaceCapabilityCheck =
   | "supportsAgentOutcomes"
   | "browserViewSupport"
   | "canEditQueue"
+  | "canReadAgentUsageLimits"
   | "canReadModelSteering"
   | "canRetryMessage"
   | "canDeleteMessages"
@@ -933,6 +956,8 @@ type ServerCheckKey =
   | "canManageMemoryReview"
   | "canManageSkillLearning"
   | "canManageBrowsingMemory"
+  | "canManageRemoteChatContent"
+  | "servesRemoteChatContent"
   | "canManageServerPersonality"
   | "servesServerPersonality"
   | "canManageServerRoles"
@@ -960,6 +985,7 @@ type ServerCheckKey =
   | "canManageMcpServers"
   | "canRelayMcpSignIn"
   | "macAppsUnavailable"
+  | "hostLoadsPluginCatalog"
   | "canEditUiBlockPreview"
   | "canManageMcpAccess"
   | "canAddMarketplaceAgents"

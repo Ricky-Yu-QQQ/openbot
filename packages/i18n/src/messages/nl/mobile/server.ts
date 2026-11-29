@@ -580,6 +580,10 @@ export const messages = {
   "mobile.server.settings.browsingMemoryDescription":
     "Als je de browser van een agent bedient, leert de agent hoe sites werken van de pagina's en knoppen die je gebruikt. Getypte tekst wordt niet bewaard.",
   "mobile.server.settings.browsingMemoryLoadFailed": "Kan de browse-instelling niet laden.",
+  "mobile.server.settings.remoteChatContent": "Externe inhoud laden in chats",
+  "mobile.server.settings.remoteChatContentDescription":
+    "Toon afbeeldingen en site-iconen van andere websites in chats. Als dit uit staat, verschijnen ze als links, en diagrammen en pagina's laden pas als je tikt. Dit geldt voor iedereen op deze server.",
+  "mobile.server.settings.remoteChatContentLoadFailed": "Kan de instelling voor externe inhoud niet laden.",
   "mobile.server.settings.learningSaveFailed": "Kan deze instelling niet opslaan. Probeer het opnieuw.",
   "mobile.server.settings.learningUnsupported": "Werk OpenBot bij op deze server om deze instelling hier te wijzigen.",
   "mobile.server.settings.responseStyleDescription":
@@ -1166,6 +1170,11 @@ export const messages = {
   "mobile.server.providers.pool": "Accounts bundelen",
   "mobile.server.providers.poolHint":
     "Agents gebruiken één account tot het een gebruikslimiet nadert, en dan het account waarvan de limiet het eerst reset.",
+  "mobile.server.providers.poolStrategy": "Accounts gebruiken",
+  "mobile.server.providers.poolFillFirst": "Eerst vullen",
+  "mobile.server.providers.poolSpread": "Spreiden",
+  "mobile.server.providers.poolSpreadHint":
+    "Agents verdelen zich over de accounts met het meeste gebruik over. Een agent wisselt alleen van account als een ander account veel meer ruimte heeft.",
   "mobile.server.providers.accountsPooledHint":
     "Agents delen deze accounts. Een nieuw account meldt zich aan op zijn pagina op deze telefoon.",
   "mobile.server.providers.accountsPooledOnComputer":
@@ -1371,6 +1380,7 @@ export const messages = {
   "mobile.server.planLimits.windowLeft": "{window} {percent}% over",
   "mobile.server.planLimits.resetsAt": "Herstelt {time}",
   "mobile.server.planLimits.empty": "Nog geen aanbieder heeft zijn limieten gemeld.",
+  "mobile.server.planLimits.notReported": "Geen gebruiksgegevens",
   "mobile.server.planLimits.more": "+{number}",
   "mobile.server.planLimits.window.limit": "Limiet",
   "mobile.server.planLimits.window.weekly": "Wekelijks",

@@ -19,6 +19,7 @@ import Animated, {
   withTiming,
 } from "react-native-reanimated";
 import { useQueryScope } from "@/features/auth/context/mobile-session-context";
+import { useRemoteChatContent } from "@/features/servers/model/use-remote-chat-content";
 import { useTurnStepLinesOf } from "@/features/workspace/components/use-agent-activity";
 import { useMobileWorkspaceSelector } from "@/features/workspace/context/mobile-workspace-context";
 import { queryKeys } from "@/features/workspace/model/query-keys";
@@ -96,6 +97,7 @@ interface TimelineStepProps {
   accent: string;
   rail: string;
   reducedMotion: boolean;
+  remoteContent: boolean;
   onLayout: (id: string, y: number) => void;
 }
 
@@ -120,6 +122,7 @@ const TimelineStep = memo(
     accent,
     rail,
     reducedMotion,
+    remoteContent,
     onLayout,
   }: TimelineStepProps) {
     const text = useText();
@@ -176,6 +179,7 @@ const TimelineStep = memo(
                 animationEnabled={step.streaming}
                 selectable
                 linkFavicons={false}
+                remoteContent={remoteContent}
               />
               {tokenParts.length > 0 ? (
                 <Typography.Paragraph
@@ -205,6 +209,7 @@ const TimelineStep = memo(
     left.accent === right.accent &&
     left.rail === right.rail &&
     left.reducedMotion === right.reducedMotion &&
+    left.remoteContent === right.remoteContent &&
     left.onLayout === right.onLayout,
 );
 
@@ -255,6 +260,7 @@ export function TurnThinkingScreen() {
     ),
   );
   const serverId = serverParam ?? agent?.serverId ?? "";
+  const remoteContent = useRemoteChatContent(serverId);
   const { messages, activeTurnId, hasOlder, olderLoading, olderError } = useTurnConversation(agentId, serverId, taskId);
   const loadOlderMessages = useMobileWorkspaceSelector((current) => current.loadOlderMessages);
   const shownTurnIds = useMemo(() => [turnId], [turnId]);
@@ -539,6 +545,7 @@ export function TurnThinkingScreen() {
                 accent={accent}
                 rail={rail}
                 reducedMotion={reducedMotion}
+                remoteContent={remoteContent}
                 onLayout={onStepLayout}
               />
             ))

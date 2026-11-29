@@ -62,6 +62,12 @@ export const messages = {
     "OpenBot はサインインウィンドウでページを読み込めませんでした。インターネット接続を確認してから、サインインウィンドウをもう一度開いてください。",
   "error.backend.browserSignInReadFailed": "OpenBot はウィンドウからサインインを読み取れませんでした。",
   "error.backend.browserStopUnsupported": "このリモートホストはページの読み込みを停止できません。",
+  "error.backend.browserLocationFailed": "ページの位置情報を設定できませんでした。",
+  "error.backend.browserPermissionsUnsupported": "このリモートホストは位置情報のリクエストに応答できません。",
+  "error.backend.browserLocationRequired": "リクエストを許可するには、デバイスの位置情報を送信してください。",
+  "error.backend.browserHttpSignInInactive":
+    "このサイトはもうサインインを求めていません。ページを再読み込みして、もう一度お試しください。",
+  "error.backend.browserHttpSignInUnsupported": "このリモートホストはサイトへのサインインを受け取れません。",
   "error.backend.sharedDataLocalOnly": "共有データは、これらのエージェントを実行しているコンピューターで管理されます。",
   "error.backend.browserUrlProtocol": "HTTP(S) のブラウザー URL のみ使用できます。",
   "error.backend.sunshineNotReady": "Sunshine の準備ができませんでした。",
@@ -135,6 +141,20 @@ export const messages = {
     "チャンネルリードのモデルは利用できません。リードに別のモデルを選ぶか、メンバーを選択してください。",
   "error.backend.channelLeadRefused":
     "チャンネルリードのモデルがこのリクエストを拒否しました。メンバーを選択するか、リードに別のモデルを選んでください。",
+  "error.backend.channelLeadNotPermitted":
+    "チャンネルリードのプロバイダーがこのアカウントのアクセスを拒否しました。アカウントを確認するか、メンバーを選択してください。",
+  "error.backend.channelLeadBilling":
+    "チャンネルリードのアカウントにクレジットがないか、プランにこのモデルが含まれていません。プランを確認するか、メンバーを選択してください。",
+  "error.backend.channelLeadUsageLimit":
+    "チャンネルリードのモデルが利用上限に達しました。メンバーを選択するか、リードに別のモデルを選択してください。",
+  "error.backend.channelLeadBlocked":
+    "チャンネルリードのプロバイダーがこのリクエストをブロックしました。リクエストを変更するか、メンバーを選択してください。",
+  "error.backend.channelLeadNoAnswer":
+    "チャンネルリードのモデルから回答がありませんでした。もう一度お試しいただくか、メンバーを選択してください。",
+  "error.backend.channelLeadProviderError":
+    "チャンネルリードのプロバイダーでエラーが発生しました。数分後にもう一度お試しいただくか、メンバーを選択してください。",
+  "error.backend.channelLeadStopped":
+    "チャンネルリードのモデルが回答する前に停止しました。もう一度お試しいただくか、メンバーを選択してください。",
   "error.backend.channelRequestMemberRequired": "この依頼のメンバーを選択してください。",
   "error.backend.channelDeliveryNotCreated": "チャンネルへの配信を作成できませんでした。",
   "error.backend.channelAssignmentStopped": "このチャンネルの割り当ては停止されたか、置き換えられました。",
@@ -216,6 +236,8 @@ export const messages = {
   "error.backend.videoGenerationFailed": "動画の生成に失敗しました。",
   "error.backend.videoGenerationNoVideo": "動画の生成で動画が返されませんでした。",
   "error.backend.videoGenerationInterrupted": "動画の生成が中断されました。",
+  "error.backend.grokVideoNoQuota":
+    "この Grok アカウントでは動画を作成できません。代わりにクレジットで動画を生成してください。",
   "error.backend.attachmentNotRegularFile": "添付できるのは通常のファイルだけです: {name}",
   "error.backend.attachmentCopyFailed": "OpenBot は {name} をコピーできませんでした。",
   "error.backend.routineNameRequired": "ルーティン名が必要です。",
@@ -305,6 +327,8 @@ export const messages = {
     "サインインサーバーはまだ OpenBot をアプリとして受け付けていません。原因はお使いのアカウントではありません。ローカル MCP サーバーなど、別の方法で接続してください。",
   "error.backend.mcpRegistrationUnavailable":
     "サインインサーバーは OpenBot をアプリとして登録できません。原因はお使いのアカウントではありません。接続するには、マーケットプレイス、アプリでこのサーバーを保存してから、サインインアプリを追加してください。",
+  "error.backend.mcpSignInAppNeeded":
+    "サインインサーバーは OpenBot をアプリとして登録できません。原因はお使いのアカウントではありません。接続するには、マーケットプレイス、アプリでこのサーバーを開き、接続をテストをクリックしてから、サインインアプリを追加してください。",
   "error.backend.mcpSignInAbandonedGeneric": "サインインは中止されました。",
   "error.backend.mcpSignInForgotten": "MCP のサインインは実行中に破棄されました。",
   "error.backend.mcpSignInAbandoned": "MCP のサインインは中止されました。",
@@ -369,6 +393,8 @@ export const messages = {
     "このコンピューターがサーバーへの接続をブロックしました。ファイアウォールまたはセキュリティソフトを確認してから、もう一度お試しください。",
   "error.backend.mcpServerIncompatible":
     "このアドレスで応答がありましたが、Streamable HTTP の MCP サーバーではありません。URL を確認し、サーバーを実行するアプリを更新してください。",
+  "error.backend.mcpServerKeyNotAccepted":
+    "サーバーが API キーを受け付けませんでした。キーを確認してから、もう一度お試しください。",
   "error.backend.mcpRemoteBridge":
     "{reason} このコマンドは mcp-remote ブリッジを実行します。代わりに URL {url} で Streamable HTTP を選ぶと、OpenBot がサインインします。",
   "error.backend.oauthNotHttps": "OAuth エンドポイント {origin} は https ではないため、認証情報を送信しませんでした。",

@@ -125,6 +125,9 @@ does not learn about these. It makes the APNs alert itself, with "OpenBot" as th
 `mutable-content`, the sound, and the sealed bytes. It stores and logs nothing. A `410` answer, from
 the Worker or Apple, removes the registration.
 
+The same APNs relay sends the empty watch widget pushes (`POST /v2/remote/hosts/:hostId/widget-push`);
+see [Widget push](watch-relay.md#widget-push).
+
 The Notification Service Extension of the app (`apps/mobile/plugins/with-notification-service.js`,
 `NotificationService.swift`) opens the seal with the keys that the app writes into the App Group
 file `push-notifications.json`, and shows the agent name and the text. It refuses content that names
@@ -310,8 +313,11 @@ handled, so an upgrade or a restart sends no old results. A send that fails is r
 (`channel_request_return_failed`) and is not tried again. A request sent from a side thread keeps that
 thread's id (`senderTaskId` on the request message), and the reply goes to that side thread while it
 is open. The reply goes to the main chat of the agent when the request came from the main chat, when
-the side thread is archived or deleted, and for a request sent before this id was kept (#15476). No result is sent when the owner is the
-sender, or when one of the two agents was deleted. When the lead moves a request into an open
+the side thread is archived or deleted, and for a request sent before this id was kept (#15476). When
+the owner (or the lead) is the sending agent, the result is a message from that agent to itself. Its
+prompt calls it the result of the agent's own channel request, the chat shows it once as the incoming
+card, and a restart during its turn queues it again one time, as for a teammate result. No result is
+sent when one of the two agents was deleted. When the lead moves a request into an open
 task, the request message gets the `taskId` of that task, and the cancelled routing task (it has
 no owner) sends nothing; the open task sends the result. Each member task of a request with more
 than one recipient has an owner, so each one sends its own result. The agent asks the members with `send_message`, whose answers come back. On desktop, a person can do the same by hand: "Send to channel" on a message of
@@ -690,8 +696,10 @@ the answer. Every answer comes from OpenBot.
   or moved, the Worker sends Signal `slack-route-revoked` through the signed auth-event outbox:
   Signal drops the route and refuses tickets with that link or an older one, so a host that lost the
   workspace cannot keep it with the ticket it holds. Signal keeps these revocations in memory, so for
-  one ticket lifetime after it starts it asks the Worker (`/v2/remote/slack-route/validate`, signed
-  like `/v2/remote/resume/validate`) which links of each ticket D1 still has. The host trusts a delivery because Signal checked the signature; no host has the
+  a route ticket issued before it started (its `iat`, with 60 s for clock skew, or a ticket with no
+  `iat`) it asks the Worker (`/v2/remote/slack-route/validate`, signed like
+  `/v2/remote/resume/validate`) which links of the ticket D1 still has. A route ticket issued after
+  the start gets no extra check. Discord, Telegram and webhook route tickets use the same rule. The host trusts a delivery because Signal checked the signature; no host has the
   signing secret.
 - **Not linked.** The account service names the workspace IDs beside the ticket, and the host keeps
   them for the open socket (`SignalIngress.onLinkedRoutes`). A workspace connection that is not in them

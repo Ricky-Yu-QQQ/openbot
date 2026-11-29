@@ -186,6 +186,7 @@ const agents = {
   readConversationPageFor: () => Effect.succeed(mainPage()),
   readTask,
   getRuntimeSnapshot: snapshot,
+  listTaskReads: () => [],
   listConversationReads: () =>
     Object.fromEntries(
       state.unread > 0
@@ -569,7 +570,7 @@ try {
         mutedUntil: null,
         preview: true,
         sound: "openbot",
-        liveActivityStartedAt: null,
+        liveActivityStartedAt: Math.floor(Date.now() / 1000),
       },
     },
   );

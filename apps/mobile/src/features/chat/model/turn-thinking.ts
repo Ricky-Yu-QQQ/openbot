@@ -5,7 +5,7 @@ import {
   isAgentAnswer,
   traceOutputTokensPerSecond,
 } from "@openbot/contracts/ipc";
-import { isTurnThought, type TurnStepLine, type TurnStepLines } from "@/features/workspace/model/turn-step-lines";
+import { isTurnThought, type TurnStepLine, type TurnStepLines } from "../../workspace/model/turn-step-lines";
 import { messageTime } from "./message-time";
 
 export type TurnThinkingStep =
@@ -207,8 +207,27 @@ export function finishedTurnSummaries(
   lines: TurnStepLines,
   previous?: ReadonlyMap<string, TurnStepsSummary>,
 ): ReadonlyMap<string, TurnStepsSummary> {
+  return turnSummaries(messages, activeTurnId, false, lines, previous);
+}
+
+export function chatTurnSummaries(
+  messages: readonly ConversationMessage[],
+  activeTurnId: string | null,
+  lines: TurnStepLines,
+  previous?: ReadonlyMap<string, TurnStepsSummary>,
+): ReadonlyMap<string, TurnStepsSummary> {
+  return turnSummaries(messages, activeTurnId, true, lines, previous);
+}
+
+function turnSummaries(
+  messages: readonly ConversationMessage[],
+  activeTurnId: string | null,
+  withLiveAnswer: boolean,
+  lines: TurnStepLines,
+  previous: ReadonlyMap<string, TurnStepsSummary> | undefined,
+): ReadonlyMap<string, TurnStepsSummary> {
   const turns = tallyTurns(messages, (message) =>
-    message.turnId === activeTurnId ? null : { rowId: message.id, message },
+    !withLiveAnswer && message.turnId === activeTurnId ? null : { rowId: message.id, message },
   );
   const summaries = new Map<string, TurnStepsSummary>();
   for (const [turnId, turn] of turns) {
@@ -217,6 +236,17 @@ export function finishedTurnSummaries(
     const tokensPerSecond = turn.trace ? traceOutputTokensPerSecond(turn.trace) : null;
     const firstTokenMs = turn.trace?.firstTokenMs ?? null;
     if (steps === 0 && tokensPerSecond === null && firstTokenMs === null) continue;
+    if (turnId === activeTurnId) {
+      if (turn.answerId)
+        summaries.set(turn.answerId, {
+          turnId,
+          steps,
+          seconds: null,
+          firstTokenMs,
+          tokensPerSecond,
+        });
+      continue;
+    }
     const rowId = turn.answerId ?? (turn.thoughts > 0 && !turn.silent ? thinkingRowId(turnId) : null);
     if (rowId)
       summaries.set(rowId, {

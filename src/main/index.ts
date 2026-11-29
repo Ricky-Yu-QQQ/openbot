@@ -9,6 +9,7 @@ import {
   DEFAULT_QUIT_GUARD,
   type HostStatus,
   IPC_ENDPOINTS,
+  LOCAL_SERVER_ID,
   type QuitGuard,
 } from "@openbot/contracts/ipc";
 import { createFormat, localeDirection, resolveLocale, translateFor, withHourCycle } from "@openbot/i18n";
@@ -110,6 +111,7 @@ import { marketplaceLinkIpcHandlers } from "./ipc/marketplace-link-handlers";
 import { mcpServerIpcHandlers } from "./ipc/mcp-server-handlers";
 import { memoryIpcHandlers } from "./ipc/memory-handlers";
 import { messagingIpcHandlers } from "./ipc/messaging-handlers";
+import { nearWalletIpcHandlers } from "./ipc/near-wallet-handlers";
 import { notificationIpcHandlers } from "./ipc/notification-handlers";
 import { onePasswordConnectorIpcHandlers } from "./ipc/onepassword-connector-handlers";
 import { outcomeIpcHandlers } from "./ipc/outcome-handlers";
@@ -160,6 +162,7 @@ import { ensureMacApplicationPresence, secondLaunchResponse } from "./main-windo
 import { MessageLinkRelay, openMessageLink } from "./message-link-relay";
 import { recoverFromNewerDatabase } from "./newer-database-recovery";
 import { removeOrcaPaneEnvironment } from "./orca-pane-environment";
+import { forwardOwnerTransferReloads } from "./owner-transfer-reloads";
 import { flushMainLog, startMainLog } from "./provider-log";
 import { notifyRemoteControlStarted } from "./remote-control-question";
 import { watchRemoteHostDirectory } from "./remote-server-host-directory";
@@ -491,7 +494,10 @@ let systemSessionEnding = false;
 let systemSessionEndFlushStarted = false;
 let relaunchRequested = false;
 let quitStarted = false;
-type RendererDeepLink = Exclude<DeepLink, { kind: "mcp-auth" | "slack-workspace" | "discord-guild" }>;
+type RendererDeepLink = Exclude<
+  DeepLink,
+  { kind: "mcp-auth" | "slack-workspace" | "discord-guild" | "near-signature" }
+>;
 
 let pendingDeepLink: RendererDeepLink | null = takeRendererDeepLink(findDeepLink(process.argv, inviteLinkOptions));
 let deepLinkReceiverReady = false;
@@ -538,6 +544,7 @@ const {
   forwardProviderRuntimeStatus,
   forwardGitHubConnectorStatus,
   forwardLinkAccountStatus,
+  forwardNearWalletStatus,
   forwardOnePasswordConnectorStatus,
   forwardBitwardenConnectorStatus,
   forwardPasswordManagerStatus,
@@ -546,6 +553,7 @@ const {
   forwardRemoteDesktopSessions,
   forwardServers,
   forwardTeamPresence,
+  forwardSyncChanged,
   forwardDirectMessage,
   forwardDirectTyping,
   forwardAttachmentDownload,
@@ -714,6 +722,7 @@ function attachWindowsSessionEndHandlers(window: BrowserWindow): void {
 function registerIpcHandlers({
   service,
   signInRelayClient,
+  localSignInPages,
   relayedMessagingInstalls,
   providerRuntimes,
   providerCredentials,
@@ -752,6 +761,7 @@ function registerIpcHandlers({
   memoryReview,
   skillLearning,
   browsingMemory,
+  remoteChatContent,
   agentAccess,
   mcpAccess,
   serverAudit,
@@ -782,9 +792,11 @@ function registerIpcHandlers({
   remoteServers,
   centralAuth,
   skills,
+  pluginCatalog,
   hostedSites,
   githubConnector,
   linkAccount,
+  nearWallet,
   onePasswordConnector,
   bitwardenConnector,
   passwordManagers,
@@ -898,6 +910,7 @@ function registerIpcHandlers({
       providerRuntimes,
       credentials: providerCredentials,
       openLink,
+      signInPages: localSignInPages,
     }),
     ...voiceIpcHandlers({
       voice,
@@ -908,7 +921,7 @@ function registerIpcHandlers({
       forwardLiveEvent: forwardVoiceLiveEvent,
     }),
     ...accountIpcHandlers({ centralAuth, host, refreshServers: () => remoteServers.requestDirectoryRefresh() }),
-    ...skillIpcHandlers({ skills, getMainWindow: getDialogParent, translate: language.translate }),
+    ...skillIpcHandlers({ skills, pluginCatalog, getMainWindow: getDialogParent, translate: language.translate }),
     ...agentFolderIpcHandlers({
       folders: agentFolders,
       remoteServers,
@@ -930,6 +943,7 @@ function registerIpcHandlers({
     }),
     ...githubConnectorIpcHandlers({ githubConnector, remoteServers, openExternal: openLink }),
     ...linkAccountIpcHandlers({ linkAccount }),
+    ...nearWalletIpcHandlers({ nearWallet }),
     ...onePasswordConnectorIpcHandlers({ onePasswordConnector, remoteServers }),
     ...bitwardenConnectorIpcHandlers({ bitwardenConnector, remoteServers }),
     ...passwordManagersIpcHandlers({ passwordManagers, remoteServers, openExternal: openLink }),
@@ -1005,6 +1019,7 @@ function registerIpcHandlers({
     ...routineIpcHandlers({ service, remoteServers }),
     ...workflowIpcHandlers({
       workflows,
+      host,
       events,
       github: workflowGitHub,
       workflowFolders: workflowFoldersService,
@@ -1039,6 +1054,7 @@ function registerIpcHandlers({
       memoryReview,
       skillLearning,
       browsingMemory,
+      remoteChatContent,
       machineAlerts,
       promptCacheTtl,
       claudeUserSetup,
@@ -1065,6 +1081,7 @@ function registerIpcHandlers({
       customProviders: customProviderChanges,
       remoteServers,
       relay: signInRelayClient,
+      signInPages: localSignInPages,
     }),
     ...messagingIpcHandlers({
       messaging,
@@ -1330,6 +1347,10 @@ function acceptDeepLink(link: DeepLink): void {
     receiveMessagingInstall(link);
     return;
   }
+  if (link.kind === "near-signature") {
+    receiveNearSignature(link);
+    return;
+  }
   pendingDeepLink = link;
   const window = windowHolder.current;
   if (!window || window.isDestroyed() || !deepLinkReceiverReady) return;
@@ -1368,9 +1389,24 @@ function isDeepLinkKind<Kind extends RendererDeepLink["kind"]>(
 }
 
 function takeRendererDeepLink(link: DeepLink | null): RendererDeepLink | null {
-  return link && link.kind !== "mcp-auth" && link.kind !== "slack-workspace" && link.kind !== "discord-guild"
+  return link &&
+    link.kind !== "mcp-auth" &&
+    link.kind !== "slack-workspace" &&
+    link.kind !== "discord-guild" &&
+    link.kind !== "near-signature"
     ? link
     : null;
+}
+
+function receiveNearSignature(link: Extract<DeepLink, { kind: "near-signature" }>): void {
+  const current = services;
+  if (!current) return;
+  if (!current.nearWallet.receiveSignature(link.nonce, link.data)) {
+    logger.warn("A NEAR signature link was not accepted: no signature of this run waits for it.");
+    return;
+  }
+  const window = windowHolder.current;
+  if (window && !window.isDestroyed()) showMainWindow(window);
 }
 
 function receiveMessagingInstall(link: Extract<DeepLink, { kind: "slack-workspace" | "discord-guild" }>): void {
@@ -1644,26 +1680,36 @@ if (!hasSingleInstanceLock) {
           sendToRenderer(window, IPC_ENDPOINTS.app.agentMemoryLimitPreference, preference);
         }
       });
+      const forwardRemoteChatContent = (serverId: string, enabled: boolean) => {
+        for (const window of BrowserWindow.getAllWindows()) {
+          sendToRenderer(window, IPC_ENDPOINTS.hostAdmin.remoteChatContent, { serverId, enabled });
+        }
+      };
+      built.remoteChatContent.onChange(({ enabled }) => forwardRemoteChatContent(LOCAL_SERVER_ID, enabled));
       host.on("changed", onHostChanged);
       host.on("presence", (snapshot) => forwardTeamPresence("local", snapshot));
       host.on("directMessage", (event) => forwardDirectMessage("local", event));
       host.on("directTyping", (event) => forwardDirectTyping("local", event));
+      host.on("workflowSpot", (event) => forwardAgentEvent("local", event));
       remoteDesktop.on("changed", forwardRemoteDesktopSessions);
       built.githubConnector.onChanged(forwardGitHubConnectorStatus);
       built.linkAccount.onChanged(forwardLinkAccountStatus);
+      built.nearWallet.onChanged(forwardNearWalletStatus);
       built.onePasswordConnector.onChanged(forwardOnePasswordConnectorStatus);
       built.bitwardenConnector.onChanged(forwardBitwardenConnectorStatus);
       built.passwordManagers.onChanged(forwardPasswordManagerStatus);
       built.vault.onChanged(forwardVaultState);
       remoteServers.on("changed", forwardServers);
-      remoteServers.on("directoryInvalidated", forwardOwnerTransfersChanged);
+      forwardOwnerTransferReloads(remoteServers, built.centralAuth, forwardOwnerTransfersChanged);
       remoteServers.on("agent", (serverId, event, bufferedLive) => {
         forwardAgentEvent(serverId, event, bufferedLive);
       });
       remoteServers.on("receivedRuntimeSnapshot", withdrawSettledNotifications);
       remoteServers.on("presence", forwardTeamPresence);
+      remoteServers.on("syncChanged", forwardSyncChanged);
       remoteServers.on("directMessage", forwardDirectMessage);
       remoteServers.on("directTyping", forwardDirectTyping);
+      remoteServers.on("remoteChatContent", forwardRemoteChatContent);
       remoteServers.on("attachmentDownload", forwardAttachmentDownload);
       remoteServers.on("attachmentImportProgress", forwardAttachmentImportProgress);
       void Effect.runPromise(

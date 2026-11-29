@@ -20,14 +20,18 @@ import {
   FEEDBACK_WITHDRAW_ROUTES,
 } from "@openbot/contracts/team-protocol/feedback-withdraw-v1";
 import { LIVE_VOICE_CAPABILITY } from "@openbot/contracts/team-protocol/live-voice-v1";
-import { ROUTINE_PAUSE_REASONS_CAPABILITY } from "@openbot/contracts/team-protocol/routine-pause-reasons-v1";
+import {
+  ROUTINE_PAUSE_REASONS_CAPABILITY,
+  ROUTINE_PAUSE_REASONS_ROUTES,
+} from "@openbot/contracts/team-protocol/routine-pause-reasons-v1";
 import { ROUTINE_RESULTS_CAPABILITY } from "@openbot/contracts/team-protocol/routine-results-v1";
 import {
   decodeRoutineRunCommandResponse,
   ROUTINE_RUN_COMMAND_CAPABILITY,
   ROUTINE_RUN_COMMAND_ROUTES,
 } from "@openbot/contracts/team-protocol/routine-run-command-v1";
-import { ROUTINES_ONCE_CAPABILITY } from "@openbot/contracts/team-protocol/routines-once-v1";
+import { ROUTINE_RUN_PLACE_ROUTES } from "@openbot/contracts/team-protocol/routine-run-place-v1";
+import { ROUTINES_ONCE_CAPABILITY, ROUTINES_ONCE_ROUTES } from "@openbot/contracts/team-protocol/routines-once-v1";
 import {
   decodeSideQuestionResponse,
   SIDE_QUESTION_ROUTES,
@@ -76,6 +80,35 @@ import { openWebMessageLink, webMessageLinks } from "./web-message-link-relay";
 import type { WebWorkspaceRuntime } from "./web-runtime";
 
 type HostEvents = (listener: (event: AgentEvent | TeamRealtimeEvent) => void) => () => void;
+
+const SHARED_ROUTINE_READS: ReadonlySet<string> = new Set([
+  ROUTINE_RUN_PLACE_ROUTES.list,
+  ROUTINE_PAUSE_REASONS_ROUTES.list,
+  ROUTINES_ONCE_ROUTES.list,
+]);
+
+function sharedRoutineReads(request: () => TeamApiRequest, onHostEvent?: HostEvents): () => TeamApiRequest {
+  const running = new WeakMap<TeamApiRequest, Map<string, Promise<unknown>>>();
+  let generation = 0;
+  onHostEvent?.((event) => {
+    if (event.type === "routines-changed") generation += 1;
+  });
+  const shared: TeamApiRequest = (method, path, decode, body, upload) => {
+    const target = request();
+    if (method !== "POST" || upload !== undefined || !SHARED_ROUTINE_READS.has(path))
+      return target(method, path, decode, body, upload);
+    const reads = running.get(target) ?? new Map<string, Promise<unknown>>();
+    running.set(target, reads);
+    const key = `${generation} ${path} ${JSON.stringify(body ?? null)}`;
+    let read = reads.get(key);
+    if (!read) {
+      read = target(method, path, (value) => value, body).finally(() => reads.delete(key));
+      reads.set(key, read);
+    }
+    return read.then(decode);
+  };
+  return () => shared;
+}
 
 function webHostAdmin(
   request: () => TeamApiRequest,
@@ -177,13 +210,15 @@ export function createWebConversationRuntime(
   canAdminister?: (capability: string) => boolean,
   storageCalls?: () => FilesPort,
   skillCatalog?: () => SkillCatalogCalls,
+  imageCopiesSupported?: () => boolean | undefined,
 ): ConversationRuntime {
+  const routineRequest = adminRequest ? sharedRoutineReads(adminRequest, onHostEvent) : undefined;
   const routinesOnceEnabled = () => hasCapability?.(ROUTINES_ONCE_CAPABILITY) === true;
   const routinePauseReasonsEnabled = () => hasCapability?.(ROUTINE_PAUSE_REASONS_CAPABILITY) === true;
   const webLiveVoice = useWebLiveVoice();
   const listeners = new Set<(event: AttachmentImportEvent) => void>();
   const downloadListeners = new Set<(progress: AttachmentDownloadProgress) => void>();
-  const attachmentMedia = createWebAttachmentMedia(remote, hostId);
+  const attachmentMedia = createWebAttachmentMedia(remote, hostId, undefined, imageCopiesSupported);
   const files = createWebAttachmentFiles(remote, hostId, attachmentMedia);
   let importing: { cancelled: boolean; serverId: string } | undefined;
   let importBusy = false;
@@ -426,6 +461,10 @@ export function createWebConversationRuntime(
       publishWindowModel: async () => {},
       reload: (tabId) => remote.reloadBrowserTab(tabId),
       stop: (tabId) => remote.stopBrowserTab(tabId),
+      answerPermission: async () => {
+        throw new Error(currentText().t("error.backend.browserPermissionsUnsupported"));
+      },
+      answerHttpSignIn: (input) => remote.answerBrowserHttpSignIn(input),
       takeControl: (tabId) => remote.takeBrowserControl(tabId),
       releaseControl: (tabId) => remote.releaseBrowserControl(tabId),
       startTeach: (tabId) => remote.startBrowserTeach(tabId),
@@ -434,9 +473,11 @@ export function createWebConversationRuntime(
     },
     voice: {
       getSettings: unavailable,
+      setSettings: unavailable,
       getServer: async () => null,
       onModelStatus: () => () => {},
       prepareModel: unavailable,
+      downloadModel: unavailable,
       transcribe: unavailable,
       startStream: unavailable,
       appendStream: unavailable,
@@ -516,15 +557,21 @@ export function createWebConversationRuntime(
     },
     previewAttachment: files.preview,
     attachmentMedia,
+    imageCopies: {
+      mediaSource: attachmentMedia.withCopies,
+      copyUrl: (image) => attachmentMedia.copyUrl(image.id),
+      fullUrl: (image) => attachmentMedia.url(image.id),
+      loadFull: (image) => attachmentMedia.load(image, "generated"),
+    },
     visualPage: files.visualPage,
     async importFiles(files) {
       if (files.length > 0) await importPick(files);
     },
     cancelImportFiles,
-    routines: adminRequest
+    routines: routineRequest
       ? {
           ...teamAgentRoutinesApi(
-            (...args) => adminRequest()(...args),
+            (...args) => routineRequest()(...args),
             () => routineRunPlaceEnabled?.() === true,
             routinesOnceEnabled,
             routinePauseReasonsEnabled,
@@ -535,9 +582,9 @@ export function createWebConversationRuntime(
             }) ?? (() => {}),
         }
       : undefined,
-    admin: adminRequest
+    admin: routineRequest
       ? webHostAdmin(
-          adminRequest,
+          routineRequest,
           onHostEvent,
           eventsEnabled,
           sessionSettingsEnabled,

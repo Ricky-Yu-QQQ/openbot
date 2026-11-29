@@ -1,10 +1,10 @@
 {
-  "version": "0.78.0",
+  "version": "0.81.1",
   "highlights": [
-    "Update your joined servers to this version too, so that channel voice, hidden servers, workflow phone notifications and the connection fixes work there.",
-    "Use voice in channels: dictate a message and hear the agent's answer, or start a voice conversation from the channel's message box.",
-    "Hide a server from the server rail. It stays hidden on your other computers, and the \"Hidden servers\" folder shows it again.",
-    "Streamed replies and parallel workflows use less CPU, and long channels on a joined server open faster.",
-    "A workflow \"Notification\" output or a step that waits for approval now sends a phone notification."
+    "See agent photos, channel pictures and image previews of a joined server again in the desktop app.",
+    "Connect to your servers again within seconds after a Signal update, not after about 5 minutes.",
+    "Use Gemini agents with many apps connected: a turn that loaded OpenBot's tools slowly no longer shows as failed.",
+    "Send /compact to a Claude agent with no false \"no answer\" error.",
+    "Read web terminals in the agent browser, such as the Proxmox console, at normal text size again."
   ]
 }

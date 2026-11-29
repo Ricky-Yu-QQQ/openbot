@@ -208,4 +208,6 @@ export const messages = {
   "error.team.mediaApprovalChoiceInvalid": "媒体审批的选择无效。",
   "error.team.agentOutcomesUnsupported": "当前连接不支持目标管理。请更新服务器上的 OpenBot。",
   "error.team.agentOutcomeInvalid": "此目标请求无效。",
+  "error.team.remoteChatContentUnsupported": "此连接不支持远程内容设置。请更新服务器上的 OpenBot。",
+  "error.team.remoteChatContentRequired": "远程内容设置必须为开启或关闭。",
 } as const satisfies PartialTranslation<typeof source>;

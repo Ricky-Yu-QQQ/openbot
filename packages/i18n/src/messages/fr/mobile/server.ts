@@ -587,6 +587,10 @@ export const messages = {
   "mobile.server.settings.browsingMemoryDescription":
     "Quand vous contrôlez le navigateur d'un agent, l'agent apprend le fonctionnement des sites à partir des pages et des boutons que vous utilisez. Le texte saisi n'est pas conservé.",
   "mobile.server.settings.browsingMemoryLoadFailed": "Impossible de charger le réglage de navigation.",
+  "mobile.server.settings.remoteChatContent": "Charger le contenu externe dans les chats",
+  "mobile.server.settings.remoteChatContentDescription":
+    "Affiche les images et les icônes d’autres sites web dans les chats. Si ce réglage est désactivé, elles s’affichent comme des liens, et les diagrammes et les pages ne se chargent que si vous touchez. Cela s’applique à tous sur ce serveur.",
+  "mobile.server.settings.remoteChatContentLoadFailed": "Impossible de charger le réglage du contenu externe.",
   "mobile.server.settings.learningSaveFailed": "Impossible d’enregistrer ce réglage. Réessayez.",
   "mobile.server.settings.learningUnsupported": "Mettez à jour OpenBot sur ce serveur pour changer ce réglage ici.",
   "mobile.server.settings.responseStyleDescription":
@@ -1206,6 +1210,11 @@ export const messages = {
   "mobile.server.providers.pool": "Regrouper les comptes",
   "mobile.server.providers.poolHint":
     "Les agents utilisent un compte jusqu’à ce qu’il approche d’une limite d’usage, puis le compte dont la limite se réinitialise en premier.",
+  "mobile.server.providers.poolStrategy": "Utiliser les comptes",
+  "mobile.server.providers.poolFillFirst": "Remplir d’abord",
+  "mobile.server.providers.poolSpread": "Répartir",
+  "mobile.server.providers.poolSpreadHint":
+    "Les agents se répartissent sur les comptes qui ont le plus d’usage restant. Un agent change de compte seulement quand un autre compte a beaucoup plus de marge.",
   "mobile.server.providers.accountsPooledHint":
     "Les agents partagent ces comptes. Un nouveau compte se connecte sur sa page, sur ce téléphone.",
   "mobile.server.providers.accountsPooledOnComputer":
@@ -1414,6 +1423,7 @@ export const messages = {
   "mobile.server.planLimits.windowLeft": "{window} {percent} % restants",
   "mobile.server.planLimits.resetsAt": "Réinitialisation le {time}",
   "mobile.server.planLimits.empty": "Aucun fournisseur n’a encore indiqué ses limites.",
+  "mobile.server.planLimits.notReported": "Aucune donnée d’utilisation",
   "mobile.server.planLimits.more": "+{number}",
   "mobile.server.planLimits.window.limit": "Limite",
   "mobile.server.planLimits.window.weekly": "Hebdomadaire",

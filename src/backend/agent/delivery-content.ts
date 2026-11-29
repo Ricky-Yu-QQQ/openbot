@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { join } from "node:path";
-import { expandAttachmentReferences } from "@openbot/contracts/attachment-references";
+import { attachmentReferenceIds, expandAttachmentReferences } from "@openbot/contracts/attachment-references";
 import { chatTagReferences, expandChatTagReferences } from "@openbot/contracts/chat-tag-references";
 import type {
   AgentSummary,
@@ -217,11 +217,15 @@ const ATTACHED_FILES_HEADER = "\n\nAttached local files:\n";
 const NO_ANSWER_FROM = "No answer comes from ";
 const USER_LANGUAGE_LINE =
   "Write each line for the user in the language of the user's chat messages, not in the language of OpenBot notes or other agents.";
+const ROUTINE_LANGUAGE_LINE =
+  "Write each line for the user, also the first one, in the language that the routine task names, else the language that your instructions name, else the language of the user's chat messages, else the language of the routine task. Do not use the language of this OpenBot note.";
 const RESULT_FORMAT =
   "Reply in three lines: Status: done | partial | blocked, Result: <concrete outcome>, Evidence: <file, test, command, or none>.";
 const NO_ANSWER_REASON = ": the request to them ended before they answered. Do not wait for them.";
 const STILL_WORKING_FROM = "No answer yet from ";
 const EXTERNAL_CHAT_ANSWER = `This turn runs in an external chat, such as WhatsApp, Slack or Telegram. OpenBot posts your written answer there, and the people in it read it. Put the result only in openbot.send_message. When only a person in that chat can give what you need, ask them for it in your written answer, in plain words. Otherwise answer only ${QUIET_ANSWER}: nothing is posted.`;
+const EXTERNAL_CHAT_RESULT =
+  "OpenBot posts your written answer in the external chat of this turn, such as WhatsApp, Slack or Telegram, and the people in it read it. Give them the result in your own voice, as your instructions say. Do not name the teammate or say that a teammate did the work, unless your instructions tell you to.";
 const STILL_WORKING_REASON = ": they still work on the request. Their answer comes in a later turn.";
 export const HANDOFF_START = "Continue this OpenBot conversation.";
 export const HANDOFF_END = "--- end previous transcript ---";
@@ -416,10 +420,7 @@ export function deliveryPromptInput(context: DeliveryContext, sources: DeliveryP
       `The user is replying to message ${delivery.replyToMessageId}.`,
       "--- referenced message ---",
       referenced
-        ? displayMessageReferences(referenced.text, referenced.attachments ?? [], agentNames, {
-            fileHeadings: true,
-            tags: sources.tags,
-          })
+        ? referencedMessageText(referenced, agentNames, sources.tags)
         : "(The referenced message is unavailable.)",
       "--- user reply ---",
       displayText || "(The reply contains attachments only.)",
@@ -438,6 +439,18 @@ export function deliveryPromptInput(context: DeliveryContext, sources: DeliveryP
         sources.taskReport ?? null,
         (sources.taskReportWaiting ?? []).map((agentId) => agentNames.get(agentId) ?? agentId),
       ),
+      COLLABORATOR_SEPARATOR,
+      displayText,
+    ].join("\n");
+  } else if (
+    delivery.sender.kind === "agent" &&
+    delivery.sender.agentId === delivery.recipientAgentId &&
+    delivery.replyToMessageId
+  ) {
+    text = [
+      "This is the result of the request that you sent to an OpenBot channel with openbot.send_to_channel. You did that channel work yourself, in the channel.",
+      "Give the result to the user naturally now. Do not do the work again here, do not send the request again, and do not answer with openbot.send_message. For a blocked or paused status, tell the user what stopped and what they can do in the channel.",
+      USER_LANGUAGE_LINE,
       COLLABORATOR_SEPARATOR,
       displayText,
     ].join("\n");
@@ -465,15 +478,16 @@ export function deliveryPromptInput(context: DeliveryContext, sources: DeliveryP
     const senderAgentId = delivery.sender.agentId;
     const senderName = agentNames.get(senderAgentId) ?? senderAgentId;
     const routine = answersRequest ? sources.answeredRoutine : null;
+    const externalChatResult = sources.externalChat ? EXTERNAL_CHAT_RESULT : null;
     const replyProtocol = answersRequest
       ? [
           routine
             ? `This replies to a message you sent in a run of your routine "${routine.routineName}". That run has ended, so its task is below. Continue that task from this result now: do its next steps, such as a request to the next teammate, before you end this turn. ${
                 routine.quiet
                   ? `Follow the routine's notification conditions. Report a new actionable result, a blocker that needs the user, or an update the routine requests. When it is still waiting, the result is already handled, or there is no change to report, call ${ROUTINE_NO_UPDATE_TOOL} instead of a written answer.`
-                  : "Give the result to the user naturally, starting with the teammate's name."
+                  : (externalChatResult ?? "Give the result to the user naturally, starting with the teammate's name.")
               }`
-            : "This replies to a message you sent. Give the result to the user naturally, starting with the teammate's name.",
+            : `This replies to a message you sent. ${externalChatResult ?? "Give the result to the user naturally, starting with the teammate's name."}`,
           "For partial or blocked work, you still own the request: finish the rest yourself, with a follow-up, or with a better teammate; do not repeat a failed call unchanged. Give the user the blocker and its Unblock action only when the user must act. When OpenBot has a plugin for the service and it is not in your tools, call openbot.suggest_marketplace_app and end your answer with the next field of its result.",
           `Reply to the teammate only for another requested action or new information that unblocks its work, with replyToMessageId "${delivery.messageId}", never with the same request or an acknowledgement.`,
           USER_LANGUAGE_LINE,
@@ -569,6 +583,7 @@ export function deliveryPromptInput(context: DeliveryContext, sources: DeliveryP
             `A stop that the user asked for is not a failure. When the user paused this routine, or asked to stop or skip this run, and did not turn it on again, do not do the task and do not call the ${ROUTINE_REPORT_FAILURE_TOOL} tool: call the ${ROUTINE_NO_UPDATE_TOOL} tool instead of a written answer.`,
           ]),
       `When the task could not be done, call the ${ROUTINE_REPORT_FAILURE_TOOL} tool with a short reason, then give your answer as usual.`,
+      ROUTINE_LANGUAGE_LINE,
       ROUTINE_TASK_START,
       displayText,
     ].join("\n");
@@ -788,6 +803,25 @@ export function displayMessageReferences(
   );
 }
 
+function referencedMessageText(
+  message: ConversationMessage,
+  agentNames: ReadonlyMap<string, string>,
+  tags: TagReferenceSource | undefined,
+): string {
+  const attachments = message.attachments ?? [];
+  const inlineIds = attachmentReferenceIds(message.text);
+  return [
+    displayMessageReferences(message.text, attachments, agentNames, { fileHeadings: true, tags }),
+    ...attachments.filter(({ id }) => !inlineIds.has(id)).map(attachmentMetadataLine),
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
+
+function attachmentMetadataLine(attachment: NonNullable<ConversationMessage["attachments"]>[number]): string {
+  return `[attachment: ${attachment.name}; ${attachment.mimeType}; ${attachment.size} bytes]`;
+}
+
 function homeSkillTagName(id: string, name: string): string | undefined {
   const slug = homeSkillTagSlug(id);
   return slug === null ? undefined : `${name} at ${join(homeSkillRoot(), slug, "SKILL.md")}`;
@@ -801,9 +835,7 @@ export function renderHandoffMessage(
   message: ConversationSnapshot["messages"][number],
   agentNames: ReadonlyMap<string, string>,
 ): string {
-  const attachmentMetadata = (message.attachments ?? [])
-    .map((attachment) => `[attachment: ${attachment.name}; ${attachment.mimeType}; ${attachment.size} bytes]`)
-    .join("\n");
+  const attachmentMetadata = (message.attachments ?? []).map(attachmentMetadataLine).join("\n");
   const senderName = message.senderAgentId ? agentNames.get(message.senderAgentId) : undefined;
   const sender = message.senderAgentId
     ? ` agent:${senderName ? `${senderName} (${message.senderAgentId})` : message.senderAgentId}`
