@@ -1,7 +1,7 @@
 import type { ConversationPlan, ConversationPlanStep } from "@openbot/contracts/ipc";
 import {
   compactionContinuationPrompt,
-  finishCheckContinuationPrompt,
+  missingReplyContinuationPrompt,
   nextStepContinuationPrompt,
   planContinuationPrompt,
   providerExitContinuationPrompt,
@@ -11,20 +11,11 @@ export interface PlanContinuationOptions {
   limit: number;
 }
 
-type ContinuationKind = "plan" | "nextStep" | "finishCheck" | "compaction" | "providerExit";
-
-export type FinishCheckMode = "no" | "allowed" | "only";
-
-export interface FinishCheckPending {
-  kind: "check";
-  continuations: number;
-}
+type ContinuationKind = "plan" | "nextStep" | "missingReply" | "compaction" | "providerExit";
 
 const STOPPED = { kind: "stopped" } as const;
 
-const LIMIT_REACHED = { kind: "limitReached" } as const;
-
-const FINISH_CHECK_LIMIT = 3;
+const MISSING_REPLY_LIMIT = 1;
 
 const NEXT_STEP_LIMIT = 2;
 const NEXT_STEP_ANSWER_MAX = 400;
@@ -124,21 +115,40 @@ const NOTHING_FROM_USER =
 const WAITS_FOR_USER =
   /\b(?:i['\u2019]ll|i will|i['\u2019]m going to|let me)\s+(?:now\s+)?(?:wait|hold|pause|stop)\b|\bwaiting\s+(?:for|on)\s+(?:you|your)\b/i;
 
+const ZH_ASKS_TO_CONTINUE =
+  /^(?:[^?？]*[。！.!]\s*)?(?:(?:要(?:不要)?|需要|是否|可以|能|请确认是否)(?:我)?|我)?(?:继续|接着|往下)(?:做|处理|执行|完成|查|改|推进|进行)?(?:剩下的|后面的|下一步|其余(?:部分|步骤)?)?(?:吗|呢)?[?？]+$/u;
+
+const ZH_WAITS_FOR_USER =
+  /(?:等你|等待你|先等你|待你)(?:的)?(?:确认|回复|批准|同意|授权|决定|提供|输入|操作|反馈)|请(?:先)?(?:确认|批准|授权|告诉我|选择|登录|付款)/u;
+
+const ZH_NOT_WAITING =
+  "(?!.*(?:等你|等待|待你|确认后|批准后|同意后|授权后|回复后|提供后|登录后|如果你|若你|需要的话|随时告诉我|稍后|以后|明天|下周|下次))";
+
+const ZH_WORK_VERB =
+  "(?:查(?:看|询|找)?|检(?:查|测)|核对|排查|分析|测(?:试)?|修(?:复|改)?|更(?:新)?|编(?:辑|译)|写|创建|添加|运行|执行|构建|安装|打开|读(?:取)?|搜(?:索)?|拉取|下载|验证|处理|推进|完成|继续|接着做|整理)";
+
+const ZH_ANNOUNCES_WORK = new RegExp(
+  String.raw`(?:^|[。！!：:…\n]\s*)(?:(?:好的?|明白|收到|行|可以|下面|接下来|现在|然后|先)[，,、\s]*)?(?:(?:我)?(?:现在|接下来|下面|马上|这就|先|继续|接着)(?:就|来|去|继续|接着)?(?:帮(?:你|您))?|让我(?:先|现在|来|去)?(?:帮(?:你|您))?|正在(?:帮(?:你|您))?)${ZH_WORK_VERB}${ZH_NOT_WAITING}[^。！？!?\n]{0,80}[。：:….]?\s*$`,
+  "u",
+);
+
 function lastLine(answer: string | undefined): string {
   return (answer?.trimEnd().split("\n").at(-1) ?? "").replace(/[*_`>#]/g, "").trim();
 }
 
-function asksToContinue(answer: string | undefined): boolean {
-  return ASKS_TO_CONTINUE.test(lastLine(answer));
+export function asksToContinue(answer: string | undefined): boolean {
+  const line = lastLine(answer);
+  return ASKS_TO_CONTINUE.test(line) || ZH_ASKS_TO_CONTINUE.test(line);
 }
 
 export function waitsForUser(answer: string | undefined): boolean {
   const line = lastLine(answer);
-  return (/[?？]/.test(line) && !ASKS_TO_CONTINUE.test(line)) || WAITS_FOR_USER.test(line);
+  return (/[?？]/.test(line) && !asksToContinue(answer)) || WAITS_FOR_USER.test(line) || ZH_WAITS_FOR_USER.test(line);
 }
 
-function stoppedBeforeNextStep(answer: string | undefined): boolean {
+export function stoppedBeforeNextStep(answer: string | undefined): boolean {
   if (asksToContinue(answer)) return true;
+  if (waitsForUser(answer)) return false;
   const text = answer?.trim() ?? "";
   if (text.length === 0 || text.length > NEXT_STEP_ANSWER_MAX) return false;
   if (NAMES_NEXT_STEP.test(text.slice(-160))) return true;
@@ -146,21 +156,12 @@ function stoppedBeforeNextStep(answer: string | undefined): boolean {
     .replace(/[*_`>#]/g, "")
     .trimEnd()
     .replace(NOTHING_FROM_USER, "");
-  return ANNOUNCES_WORK.test(plain) || STATES_WORK.test(plain) || PT_ANNOUNCES_WORK.test(plain);
-}
-
-const PROMISES_WORK =
-  /(?:^|[^\p{L}'’])(?<!(?:^|[^\p{L}])(?:não|nao|nunca)\s+)(?:i['’]ll|i\s+will|let\s+me|i['’]m\s+going\s+to|i\s+am\s+going\s+to|(?:eu\s+)?vou|(?:eu\s+)?irei|deix[ae](?:-me|\s+eu))\s+(?!(?:not|never|know|wait|hold|pause|stop|be\s+here|aguardar|esperar|ficar\s+(?:aguardando|esperando|no\s+aguardo))(?!\p{L}))\p{L}/iu;
-
-export function promisesWork(answer: string | undefined): boolean {
-  const text = answer?.trim() ?? "";
-  if (text.length === 0 || text.length > NEXT_STEP_ANSWER_MAX || waitsForUser(answer)) return false;
-  const plain = text
-    .replace(/[*_`>#]/g, "")
-    .trimEnd()
-    .replace(NOTHING_FROM_USER, "");
-  const lastSentence = plain.split(/(?<=[.!…])\s+|\n+/u).at(-1) ?? "";
-  return PROMISES_WORK.test(lastSentence);
+  return (
+    ANNOUNCES_WORK.test(plain) ||
+    STATES_WORK.test(plain) ||
+    PT_ANNOUNCES_WORK.test(plain) ||
+    ZH_ANNOUNCES_WORK.test(plain)
+  );
 }
 
 interface ContinuationCount {
@@ -174,9 +175,7 @@ interface Chain {
   kind: ContinuationKind;
   shown: ContinuationCount;
   nextSteps: number;
-  checks: number;
-  gap: string | null;
-  final?: true;
+  missingReplies: number;
   failureContinued: boolean;
   plan: ConversationPlan | null;
   openSteps: string;
@@ -212,9 +211,9 @@ export class PlanContinuation {
     plan: ConversationPlan | null;
     earlierPlan: ConversationPlan | null;
     answer: string | undefined;
-    finishCheck?: FinishCheckMode;
     nextStep?: boolean;
-  }): ({ kind: ContinuationKind } & ContinuationCount) | typeof STOPPED | FinishCheckPending | null {
+    missingReply?: boolean;
+  }): ({ kind: ContinuationKind } & ContinuationCount) | typeof STOPPED | null {
     const key = laneKey(input.agentId, input.taskId);
     const previous = this.#chains.get(key);
     this.#chains.delete(key);
@@ -231,103 +230,45 @@ export class PlanContinuation {
     const count = chained ? previous.count : 0;
     const open = plan ? openSteps(plan, earlierSteps) : [];
     const nextSteps = chained ? previous.nextSteps : 0;
-    const checks = chained ? previous.checks : 0;
-    const mode = input.finishCheck ?? "no";
-    const checkAtLimit = (): FinishCheckPending | null => {
-      if (!chained || mode === "no") return null;
-      this.#chains.set(key, {
-        deliveryIds: new Set(input.deliveryIds),
-        count,
-        kind: "finishCheck",
-        shown: previous.shown,
-        nextSteps,
-        checks,
-        gap: null,
-        final: true,
-        failureContinued: previous.failureContinued,
-        plan,
-        openSteps: JSON.stringify(open.map(stepKey)),
-        earlierSteps,
-      });
-      return { kind: "check", continuations: count };
-    };
-    if (count >= this.#limit) return chained && open.length > 0 ? STOPPED : checkAtLimit();
+    const missingReplies = chained ? previous.missingReplies : 0;
+    if (count >= this.#limit) return chained && open.length > 0 ? STOPPED : null;
     let kind: ContinuationKind;
-    if (open.length > 0 && mode !== "only") {
+    if (open.length > 0) {
       const signature = JSON.stringify(open.map(stepKey));
       if (
         chained &&
         previous.kind !== "nextStep" &&
-        previous.kind !== "finishCheck" &&
+        previous.kind !== "missingReply" &&
         previous.openSteps === signature
       )
         return STOPPED;
       kind = "plan";
-    } else if (
-      mode !== "only" &&
-      input.nextStep !== false &&
-      nextSteps < NEXT_STEP_LIMIT &&
-      stoppedBeforeNextStep(input.answer)
-    )
+    } else if (input.nextStep !== false && nextSteps < NEXT_STEP_LIMIT && stoppedBeforeNextStep(input.answer))
       kind = "nextStep";
-    else if (mode !== "no" && checks < FINISH_CHECK_LIMIT) {
-      this.#chains.set(key, {
-        deliveryIds: new Set(input.deliveryIds),
-        count,
-        kind: "finishCheck",
-        shown: { current: checks, limit: FINISH_CHECK_LIMIT },
-        nextSteps,
-        checks,
-        gap: null,
-        failureContinued: chained ? previous.failureContinued : false,
-        plan,
-        openSteps: JSON.stringify(open.map(stepKey)),
-        earlierSteps,
-      });
-      return { kind: "check", continuations: count };
-    } else return checkAtLimit();
+    else if (input.missingReply === true && missingReplies < MISSING_REPLY_LIMIT) kind = "missingReply";
+    else return null;
     const shown =
       kind === "plan"
         ? { current: count + 1, limit: this.#limit }
-        : { current: nextSteps + 1, limit: nextSteps + Math.min(NEXT_STEP_LIMIT - nextSteps, this.#limit - count) };
+        : kind === "nextStep"
+          ? { current: nextSteps + 1, limit: nextSteps + Math.min(NEXT_STEP_LIMIT - nextSteps, this.#limit - count) }
+          : {
+              current: missingReplies + 1,
+              limit: missingReplies + Math.min(MISSING_REPLY_LIMIT - missingReplies, this.#limit - count),
+            };
     this.#chains.set(key, {
       deliveryIds: new Set(input.deliveryIds),
       count: count + 1,
       kind,
       shown,
       nextSteps: kind === "nextStep" ? nextSteps + 1 : nextSteps,
-      checks,
-      gap: null,
+      missingReplies: kind === "missingReply" ? missingReplies + 1 : missingReplies,
       failureContinued: chained ? previous.failureContinued : false,
       plan,
       openSteps: JSON.stringify(open.map(stepKey)),
       earlierSteps,
     });
     return { kind, ...shown };
-  }
-
-  afterFinishCheck(
-    agentId: string,
-    taskId: string | null,
-    gap: string,
-  ): ({ kind: ContinuationKind } & ContinuationCount) | typeof LIMIT_REACHED | null {
-    const key = laneKey(agentId, taskId);
-    const chain = this.#chains.get(key);
-    if (chain?.kind !== "finishCheck" || chain.gap !== null || chain.final) {
-      this.#chains.delete(key);
-      return chain?.final ? LIMIT_REACHED : null;
-    }
-    const shown = {
-      current: chain.checks + 1,
-      limit: chain.checks + Math.min(FINISH_CHECK_LIMIT - chain.checks, this.#limit - chain.count),
-    };
-    this.#chains.set(key, { ...chain, count: chain.count + 1, checks: chain.checks + 1, gap, shown });
-    return { kind: "finishCheck", ...shown };
-  }
-
-  waitsForCheck(agentId: string, taskId: string | null): boolean {
-    const chain = this.#chains.get(laneKey(agentId, taskId));
-    return chain?.kind === "finishCheck" && chain.gap === null;
   }
 
   afterFailedCompaction(input: {
@@ -380,8 +321,7 @@ export class PlanContinuation {
       kind,
       shown,
       nextSteps: chained ? previous.nextSteps : 0,
-      checks: chained ? previous.checks : 0,
-      gap: null,
+      missingReplies: chained ? previous.missingReplies : 0,
       failureContinued: true,
       plan,
       openSteps: JSON.stringify((plan ? openSteps(plan, earlierSteps) : []).map(stepKey)),
@@ -399,8 +339,7 @@ export class PlanContinuation {
     }
     if (chain.kind === "compaction") return compactionContinuationPrompt();
     if (chain.kind === "providerExit") return providerExitContinuationPrompt();
-    if (chain.kind === "finishCheck" && chain.gap !== null)
-      return finishCheckContinuationPrompt(chain.gap, chain.shown.current, chain.shown.limit);
+    if (chain.kind === "missingReply") return missingReplyContinuationPrompt(chain.shown.current, chain.shown.limit);
     return chain.kind === "plan" && chain.plan
       ? planContinuationPrompt(openSteps(chain.plan, chain.earlierSteps), chain.shown.current, chain.shown.limit)
       : nextStepContinuationPrompt(chain.shown.current, chain.shown.limit);

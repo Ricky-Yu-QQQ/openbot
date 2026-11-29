@@ -253,7 +253,6 @@ import { createDatabaseDreamHistorySource } from "./agent/dream-history-retrieva
 import { DuplicationGate, toAgentDuplicationFailed } from "./agent/duplication-gate";
 import type { FailureContext, FailureSignal } from "./agent/failure-signal";
 import { FeedbackWithdrawal } from "./agent/feedback-withdrawal";
-import { type FinishCheckInput, FinishCheckResult, finishCheckPrompt } from "./agent/finish-check";
 import { type AgentHostedSites, HostedSiteCoordinator } from "./agent/hosted-site-coordinator";
 import { ImageGenRuntime } from "./agent/image-gen-runtime";
 import {
@@ -411,7 +410,6 @@ import type { ImportedRoutineRun, RoutineHoldWindow } from "./routine-store";
 import { type RoutineDueSource, RoutineTimer } from "./routine-timer";
 import type { SidebarLayoutStore } from "./sidebar-layout-store";
 import { shortenDiagnostic } from "./stderr-diagnostics";
-import { extractJsonObject } from "./structured-output";
 import type { UserBrowsingLog } from "./user-browsing-log";
 import type { VaultItems } from "./vault-items";
 import { type CreditMediaGateway, CreditMediaWorkflows } from "./workflows/credit-media";
@@ -476,7 +474,6 @@ export interface AgentServiceOptions {
   memoryDreamRetryDelayMs?: number;
   memoryDreamPollMs?: number;
   memoryDreamDirectModel?: () => DirectModelConfig | null;
-  finishCheck?: boolean;
   preferredProvider?: AgentProvider;
   preferredModel?: AgentModelId | null;
   clientFactory?: AgentClientFactory | null;
@@ -2095,9 +2092,6 @@ export class AgentService extends EventEmitter<AgentServiceEvents> {
           this.#threads.dropRefusedProviderSession(agentId, externalThreadId),
         listAgents: () => this.listAgents(),
         redactMcp: (text) => this.#mcp.redact(text),
-        ...(options.finishCheck === true
-          ? { checkFinish: (agentId: string, input: FinishCheckInput) => this.#checkFinish(agentId, input) }
-          : {}),
         emitToolUsage: (usage) => this.emit("toolUsage", usage),
         turnModel: (agentId, turnId) => this.#drain.modelForTurn(agentId, turnId),
         mayFailOver: (agentId) => this.#mayFailOver(agentId),
@@ -3200,38 +3194,6 @@ export class AgentService extends EventEmitter<AgentServiceEvents> {
         );
     },
     Effect.mapError((failure) => new AgentLifecycleFailed({ operation: "ask side question", cause: failure.cause })),
-  ).bind(this);
-
-  readonly #checkFinish = Effect.fn("AgentService.checkFinish")(
-    function* (this: AgentService, agentId: string, input: FinishCheckInput) {
-      const agent = this.listAgents().find((candidate) => candidate.id === agentId);
-      if (!agent || this.#stopping) return null;
-      yield* this.#providers.ensureProvider(agent.provider);
-      const model = backgroundModel(agent, this.#agentModels(agent));
-      if (!model || this.#stopping || !this.#profileClients.hasSpare()) return null;
-      const client = yield* Effect.try(() =>
-        this.#providers.createProfileClient(agent.provider, agent.providerAccountId),
-      );
-      const answer = yield* this.#profileClients.run(client, (cancelled) =>
-        generateTextWithoutTools(
-          client,
-          withBackgroundEffort(model),
-          finishCheckPrompt(input),
-          cancelled,
-          sideSessionUsageObserver("finish-check", this.#store.database.usage, agent.id, agent.provider, model.id),
-        ),
-      );
-      const json = yield* Effect.try(() => extractJsonObject(answer));
-      const result = yield* Schema.decodeUnknownEffect(FinishCheckResult)(json);
-      logger.info("A finish check answered.", { agentId, verdict: result.verdict, model: model.id });
-      return result;
-    },
-    Effect.catchCause((cause) =>
-      Effect.sync(() => {
-        logger.warn("Could not run the finish check of a turn.", { error: Cause.squash(cause) });
-        return null;
-      }),
-    ),
   ).bind(this);
 
   readonly saveSkillSuggestion = Effect.fn("AgentService.saveSkillSuggestion")(function* (

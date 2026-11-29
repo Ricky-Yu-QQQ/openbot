@@ -517,6 +517,7 @@ export const messages = {
   "mobile.chat.thinking.tokensPerSecond": "{rate} tok/s",
   "mobile.chat.thinking.inputTokens": "Giriş",
   "mobile.chat.thinking.cachedInput": "Önbellek girişi",
+  "mobile.chat.thinking.cacheHitRate": "Önbellek isabeti",
   "mobile.chat.thinking.outputTokens": "Çıkış",
   "mobile.chat.thinking.shortInput": "Gir {count}",
   "mobile.chat.thinking.shortCached": "Önb {count}",

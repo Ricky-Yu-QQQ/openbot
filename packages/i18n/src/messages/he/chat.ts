@@ -73,6 +73,7 @@ export const messages = {
   "chat.trace.tokens": "טוקנים",
   "chat.trace.inputTokens": "קלט",
   "chat.trace.cachedInput": "קלט ממטמון",
+  "chat.trace.cacheHitRate": "שיעור פגיעת מטמון",
   "chat.trace.outputTokens": "פלט",
   "chat.trace.shortInput": "קלט {count}",
   "chat.trace.shortCached": "מטמון {count}",

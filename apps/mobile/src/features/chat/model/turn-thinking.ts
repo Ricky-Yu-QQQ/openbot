@@ -25,6 +25,7 @@ export interface TurnTraceMetrics {
   firstTokenMs: number | null;
   inputTokens: number | null;
   cachedInput: number | null;
+  cacheHitRate: number | null;
   outputTokens: number | null;
   tokensPerSecond: number | null;
   tokens: number | null;
@@ -42,6 +43,10 @@ export function turnTraceMetrics(messages: readonly ConversationMessage[], turnI
       (trace.tokens !== undefined && trace.outputTokens !== undefined
         ? Math.max(0, trace.tokens - (trace.cachedInput ?? 0) - trace.outputTokens)
         : null);
+    const cacheHitRate =
+      inputTokens !== null && cachedInput !== null && inputTokens + cachedInput > 0
+        ? cachedInput / (inputTokens + cachedInput)
+        : null;
     const tokensPerSecond = traceOutputTokensPerSecond(trace);
     const tokens = trace.tokens ?? null;
     if (
@@ -53,7 +58,7 @@ export function turnTraceMetrics(messages: readonly ConversationMessage[], turnI
       tokens === null
     )
       return null;
-    return { firstTokenMs, inputTokens, cachedInput, outputTokens, tokensPerSecond, tokens };
+    return { firstTokenMs, inputTokens, cachedInput, cacheHitRate, outputTokens, tokensPerSecond, tokens };
   }
   return null;
 }

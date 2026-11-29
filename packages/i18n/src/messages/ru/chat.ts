@@ -118,6 +118,7 @@ export const messages = {
   "chat.trace.tokens": "Токены",
   "chat.trace.inputTokens": "Вход",
   "chat.trace.cachedInput": "Входные из кэша",
+  "chat.trace.cacheHitRate": "Попадания в кэш",
   "chat.trace.outputTokens": "Выход",
   "chat.trace.shortInput": "Вход {count}",
   "chat.trace.shortCached": "Кэш {count}",

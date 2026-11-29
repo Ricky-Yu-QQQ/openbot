@@ -204,6 +204,12 @@ function hasSpanTokens(span: TraceSpan): boolean {
   return span.inputTokens !== undefined || span.cachedInput !== undefined || span.outputTokens !== undefined;
 }
 
+function cacheHitRate(inputTokens: number | null | undefined, cachedInput: number | null | undefined): number | null {
+  if (inputTokens == null || cachedInput == null) return null;
+  const total = inputTokens + cachedInput;
+  return total > 0 ? cachedInput / total : null;
+}
+
 function sumTreeMetric(
   roots: readonly TraceSpan[],
   children: ReadonlyMap<string | null, TraceSpan[]>,
@@ -359,6 +365,7 @@ export function TraceWaterfall(props: TraceWaterfallProps) {
     return {
       inputTokens: row.span.inputTokens,
       cachedInput: row.span.cachedInput,
+      cacheHitRate: cacheHitRate(row.span.inputTokens, row.span.cachedInput),
       outputTokens: row.span.outputTokens,
       speed,
     };
@@ -455,7 +462,19 @@ export function TraceWaterfall(props: TraceWaterfallProps) {
     }
     const durationMs = generationMs !== null && generationMs > 0 ? generationMs : range().duration;
     const speed = outputTokens !== null && outputTokens > 0 ? tokensPerSecond(outputTokens, durationMs, 100) : null;
-    return { cost, tokens, inputTokens, cachedInput, outputTokens, firstTokenMs, speed, modelCalls, toolCalls, errors };
+    return {
+      cost,
+      tokens,
+      inputTokens,
+      cachedInput,
+      cacheHitRate: cacheHitRate(inputTokens, cachedInput),
+      outputTokens,
+      firstTokenMs,
+      speed,
+      modelCalls,
+      toolCalls,
+      errors,
+    };
   });
 
   const subtreeCost = createMemo(() => {
@@ -558,8 +577,11 @@ export function TraceWaterfall(props: TraceWaterfallProps) {
     const parts: string[] = [];
     if (span.inputTokens !== undefined)
       parts.push(t("chat.trace.shortInput", { count: format.compact(span.inputTokens) }));
-    if (span.cachedInput !== undefined)
-      parts.push(t("chat.trace.shortCached", { count: format.compact(span.cachedInput) }));
+    if (span.cachedInput !== undefined) {
+      const rate = cacheHitRate(span.inputTokens, span.cachedInput);
+      const cached = t("chat.trace.shortCached", { count: format.compact(span.cachedInput) });
+      parts.push(rate !== null ? `${cached} (${formatShownPercent(rate)})` : cached);
+    }
     if (span.outputTokens !== undefined)
       parts.push(t("chat.trace.shortOutput", { count: format.compact(span.outputTokens) }));
     return parts.join(" / ");
@@ -692,6 +714,7 @@ export function TraceWaterfall(props: TraceWaterfallProps) {
   const formatShownCost = (usd: number) => formatCost(usd, format);
   const formatShownSpeed = (rate: number) =>
     t("chat.trace.tokensPerSecond", { rate: formatTurnMetricRate(rate, format) });
+  const formatShownPercent = (ratio: number) => format.percent(ratio, { maximumFractionDigits: 1 });
 
   const hasBreakdown = () => totals().inputTokens !== null || totals().outputTokens !== null;
 
@@ -804,6 +827,13 @@ export function TraceWaterfall(props: TraceWaterfallProps) {
           </Show>
           <Show when={totals().cachedInput !== null}>
             <TraceTotal label={t("chat.trace.cachedInput")} value={totals().cachedInput ?? 0} format={format.compact} />
+          </Show>
+          <Show when={totals().cacheHitRate !== null}>
+            <TraceTotal
+              label={t("chat.trace.cacheHitRate")}
+              value={totals().cacheHitRate ?? 0}
+              format={formatShownPercent}
+            />
           </Show>
           <Show when={totals().outputTokens !== null}>
             <TraceTotal
@@ -1186,6 +1216,7 @@ function TraceRowView(props: {
 interface TraceSpanMetrics {
   inputTokens?: number | undefined;
   cachedInput?: number | undefined;
+  cacheHitRate?: number | null | undefined;
   outputTokens?: number | undefined;
   speed: number | null;
 }
@@ -1220,6 +1251,14 @@ function TraceSpanDetail(props: {
               <div class="trace-span-metric">
                 <dt class="trace-span-metric-label">{t("chat.trace.cachedInput")}</dt>
                 <dd class="trace-span-metric-value">{format.compact(metrics().cachedInput ?? 0)}</dd>
+              </div>
+            </Show>
+            <Show when={metrics().cacheHitRate !== null && metrics().cacheHitRate !== undefined}>
+              <div class="trace-span-metric">
+                <dt class="trace-span-metric-label">{t("chat.trace.cacheHitRate")}</dt>
+                <dd class="trace-span-metric-value">
+                  {format.percent(metrics().cacheHitRate ?? 0, { maximumFractionDigits: 1 })}
+                </dd>
               </div>
             </Show>
             <Show when={metrics().outputTokens !== undefined}>

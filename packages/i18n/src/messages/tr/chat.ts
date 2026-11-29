@@ -73,6 +73,7 @@ export const messages = {
   "chat.trace.tokens": "Token",
   "chat.trace.inputTokens": "Giriş",
   "chat.trace.cachedInput": "Önbelleğe alınan girdi",
+  "chat.trace.cacheHitRate": "Önbellek isabeti",
   "chat.trace.outputTokens": "Çıkış",
   "chat.trace.shortInput": "Gir {count}",
   "chat.trace.shortCached": "Önb {count}",

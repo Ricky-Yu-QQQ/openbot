@@ -73,6 +73,7 @@ export const messages = {
   "chat.trace.tokens": "トークン",
   "chat.trace.inputTokens": "入力",
   "chat.trace.cachedInput": "キャッシュ済み入力",
+  "chat.trace.cacheHitRate": "キャッシュヒット率",
   "chat.trace.outputTokens": "出力",
   "chat.trace.shortInput": "入力 {count}",
   "chat.trace.shortCached": "キャッシュ {count}",

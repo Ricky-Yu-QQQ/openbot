@@ -542,12 +542,47 @@ export function getRecord(record: unknown, key: string): DynamicRecord | null {
   return isRecord(record) && isRecord(record[key]) ? record[key] : null;
 }
 
-export function bridgedToolName(item: ThreadItem): string | null {
+export function parseRecordValue(value: unknown): DynamicRecord | null {
+  if (isRecord(value)) return value;
+  if (!isString(value)) return null;
+  try {
+    const parsed = JSON.parse(value);
+    return isRecord(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+export function bridgedToolCall(item: ThreadItem): { name: string; arguments: DynamicRecord | null } | null {
   const tool = getString(item, "tool") ?? getString(item, "name");
-  if (tool !== "tool_call" && tool !== "mcp__openbot__tool_call") return null;
-  const args = getRecord(item, "arguments");
-  const name = getString(args, "name") ?? getString(args, "tool");
-  return name === null ? null : qualifiedToolName(name);
+  const args = parseRecordValue(item.arguments);
+  if (tool === "use_tool" || getString(args, "tool_name") !== null) {
+    const target = getString(args, "tool_name");
+    if (!target) return null;
+    const qualified = qualifiedToolName(target);
+    const toolInput = parseRecordValue(args?.tool_input);
+    if (qualified === "openbot.tool_call") {
+      const called = getString(toolInput, "name") ?? getString(toolInput, "tool");
+      if (!called) return null;
+      return { name: qualifiedToolName(called), arguments: parseRecordValue(toolInput?.arguments) };
+    }
+    return { name: qualified, arguments: toolInput };
+  }
+  if (tool === "tool_call" || tool === "mcp__openbot__tool_call" || tool === "openbot__tool_call") {
+    const called = getString(args, "name") ?? getString(args, "tool");
+    if (!called) return null;
+    return { name: qualifiedToolName(called), arguments: parseRecordValue(args?.arguments) };
+  }
+  return null;
+}
+
+export function bridgedToolName(item: ThreadItem): string | null {
+  return bridgedToolCall(item)?.name ?? null;
+}
+
+export function bridgedToolArguments(item: ThreadItem): DynamicRecord | null {
+  const bridged = bridgedToolCall(item);
+  return bridged ? bridged.arguments : parseRecordValue(item.arguments);
 }
 
 export function qualifiedToolName(name: string): string {

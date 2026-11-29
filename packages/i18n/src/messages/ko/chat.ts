@@ -73,6 +73,7 @@ export const messages = {
   "chat.trace.tokens": "토큰",
   "chat.trace.inputTokens": "입력",
   "chat.trace.cachedInput": "캐시된 입력",
+  "chat.trace.cacheHitRate": "캐시 적중률",
   "chat.trace.outputTokens": "출력",
   "chat.trace.shortInput": "입력 {count}",
   "chat.trace.shortCached": "캐시 {count}",

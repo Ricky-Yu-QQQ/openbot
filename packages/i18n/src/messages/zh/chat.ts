@@ -73,6 +73,7 @@ export const messages = {
   "chat.trace.tokens": "Token",
   "chat.trace.inputTokens": "输入",
   "chat.trace.cachedInput": "缓存输入",
+  "chat.trace.cacheHitRate": "缓存命中率",
   "chat.trace.outputTokens": "输出",
   "chat.trace.shortInput": "入 {count}",
   "chat.trace.shortCached": "缓 {count}",

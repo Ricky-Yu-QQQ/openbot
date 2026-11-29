@@ -492,6 +492,7 @@ export const messages = {
   "mobile.chat.thinking.tokensPerSecond": "{rate} tok/s",
   "mobile.chat.thinking.inputTokens": "输入",
   "mobile.chat.thinking.cachedInput": "缓存输入",
+  "mobile.chat.thinking.cacheHitRate": "缓存命中率",
   "mobile.chat.thinking.outputTokens": "输出",
   "mobile.chat.thinking.shortInput": "入 {count}",
   "mobile.chat.thinking.shortCached": "缓 {count}",

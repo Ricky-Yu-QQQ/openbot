@@ -21,12 +21,14 @@ import {
 import { AppServerError } from "../app-server-client";
 import { OPENBOT_BROWSER_NAMESPACE } from "../browser-tools";
 import {
+  bridgedToolArguments,
   bridgedToolName,
   type DynamicToolCallParams,
   getArray,
   getRecord,
   getString,
   isRecord,
+  parseRecordValue,
   qualifiedToolName,
   reasoningText,
   type ThreadItem,
@@ -41,7 +43,7 @@ import {
   isRequestBodyLimitDiagnostic,
   isUnreadableContentDiagnostic,
 } from "./provider-diagnostics";
-import { stepLabel } from "./step-labels";
+import { isGrokWebSearch, isGrokXSearch, stepLabel, urlHost } from "./step-labels";
 import { BUILTIN_TOOL_CATALOG } from "./tool-catalog";
 
 export function isNonActionableCodexWarning(message: string): boolean {
@@ -402,6 +404,7 @@ export function toolUsage(item: ThreadItem): ToolUsage | null {
       : { kind: "other", failed };
   }
   if (item.type !== "toolCall") return null;
+  if (isGrokXSearch(item) || isGrokWebSearch(item)) return { kind: "web_search", failed };
   const acpKind = getString(item, "toolKind");
   if (acpKind !== null) return { kind: ACP_TOOL_KINDS.get(acpKind) ?? "other", failed };
   const name = getString(item, "name") ?? "";
@@ -445,7 +448,7 @@ export function openBotTool(item: ThreadItem): string | null {
   if (bridged) return bridged.startsWith("openbot.") ? bridged.slice("openbot.".length) : null;
   const acp = acpBridgedTool(item);
   if (acp) return acp.namespace === "openbot" ? acp.tool : null;
-  if (item.type === "toolCall") return /^mcp__openbot__(.+)$/u.exec(getString(item, "name") ?? "")?.[1] ?? null;
+  if (item.type === "toolCall") return /^(?:mcp__)?openbot__(.+)$/u.exec(getString(item, "name") ?? "")?.[1] ?? null;
   if (item.type === "mcpToolCall" && getString(item, "server") !== "openbot") return null;
   return item.type === "dynamicToolCall" || item.type === "mcpToolCall" ? getString(item, "tool") : null;
 }
@@ -454,44 +457,85 @@ function browserTool(item: ThreadItem): string | null {
   const bridged = bridgedTool(item);
   if (bridged) return bridged.namespace === OPENBOT_BROWSER_NAMESPACE ? bridged.tool : null;
   if (item.type === "toolCall") {
-    return /^mcp__openbot_browser__(.+)$/u.exec(getString(item, "name") ?? "")?.[1] ?? null;
+    return /^(?:mcp__)?openbot_browser__(.+)$/u.exec(getString(item, "name") ?? "")?.[1] ?? null;
   }
   if (item.type !== "dynamicToolCall" || getString(item, "namespace") !== OPENBOT_BROWSER_NAMESPACE) return null;
   return getString(item, "tool");
 }
 
-function browserProgressText(tool: string): string {
+function browserScriptProgressText(script: string): string {
+  if (/\b(?:type|fill|fillFields|press|submitSecret)\s*\(/u.test(script)) {
+    return sourceText("status.agent.browserTyping");
+  }
+  if (/\b(?:click|hover|selectOption|setChecked|drag)\s*\(/u.test(script)) {
+    return sourceText("status.agent.browserClicking");
+  }
+  const navigatedUrl = /(?:\bgoto|\bnavigate|\bopen)\s*\(\s*['"](https?:\/\/[^'"]+)['"]/u.exec(script)?.[1];
+  const host = navigatedUrl ? urlHost(navigatedUrl) : null;
+  if (host) return sourceText("status.agent.urlFetching", { host });
+  if (
+    script.trim() !== "" &&
+    /\b(?:evaluate|snapshot|screenshot|innerText|textContent|querySelector|querySelectorAll|getAttribute)\b/u.test(
+      script,
+    ) &&
+    !/\b(?:scroll|upload|dispatchEvent|submit)\s*\(/u.test(script)
+  ) {
+    return sourceText("status.agent.browserReading");
+  }
+  return sourceText("status.agent.browserScripting");
+}
+
+function browserProgressText(tool: string, item: ThreadItem): string {
+  const args = bridgedToolArguments(item);
   switch (tool) {
     case "open":
-    case "navigate":
-      return sourceText("status.agent.browserOpening");
+    case "navigate": {
+      const url = getString(args, "url") ?? getString(item, "url");
+      const host = url ? urlHost(url) : null;
+      return host ? sourceText("status.agent.urlFetching", { host }) : sourceText("status.agent.browserOpening");
+    }
     case "snapshot":
     case "screenshot":
     case "status":
     case "list_tabs":
     case "wait_for":
+    case "list_logins":
+    case "list_vault_items":
       return sourceText("status.agent.browserReading");
     case "click":
+    case "hover":
+    case "select_option":
+    case "set_checked":
+    case "drag":
       return sourceText("status.agent.browserClicking");
     case "type":
     case "fill_fields":
     case "press":
+    case "submit_secret":
+    case "fill_card":
       return sourceText("status.agent.browserTyping");
+    case "close_tab":
+      return sourceText("status.agent.browserClosing");
+    case "run_script":
+    case "evaluate":
+      return browserScriptProgressText(
+        getString(args, "script") ?? getString(args, "expression") ?? getString(args, "code") ?? "",
+      );
     default:
       return sourceText("status.agent.browserActing");
   }
 }
 
+function isToolDiscovery(item: ThreadItem, openBot: string | null): boolean {
+  if (openBot === "tool_search" || openBot === "tool_describe") return true;
+  if (item.type !== "toolCall") return false;
+  return (
+    getString(item, "name") === "search_tool" || getString(parseRecordValue(item.arguments), "variant") === "SearchTool"
+  );
+}
+
 function messageRecipients(item: ThreadItem): string[] {
-  let value = bridgedToolName(item) ? getRecord(item, "arguments")?.arguments : item.arguments;
-  if (isString(value)) {
-    try {
-      value = JSON.parse(value);
-    } catch {
-      return [];
-    }
-  }
-  return getArray(value, "recipientAgentIds")
+  return getArray(bridgedToolArguments(item), "recipientAgentIds")
     .filter(isString)
     .filter((id) => id.length > 0 && id.length <= INPUT_LIMITS.identifier)
     .slice(0, INPUT_LIMITS.messageRecipients);
@@ -615,14 +659,20 @@ export function toolProgressText(item: ThreadItem, completed: boolean): string |
   if (descriptor.includes("capture_screen")) {
     return sourceText(completed ? "status.agent.screenCaptureReviewing" : "status.agent.screenCaptureProgress");
   }
+  if (isToolDiscovery(item, openBot)) {
+    return completed ? TOOL_RESULT_PROGRESS : sourceText("status.agent.toolsChecking");
+  }
   const browser = browserTool(item);
   if (browser !== null) {
-    return completed ? sourceText("status.agent.browserReviewing") : browserProgressText(browser);
+    return completed ? sourceText("status.agent.browserReviewing") : browserProgressText(browser, item);
   }
   const description = completed ? null : getString(item, "description")?.trim();
   if (description) return redactText(description);
   const label = completed ? null : stepLabel(item);
   if (label) return label;
+  if (isGrokXSearch(item)) {
+    return completed ? sourceText("status.agent.sourcesReviewing") : sourceText("status.agent.xSourcesSearching");
+  }
   if (/(search|browser|fetch|navigate|open_url|web)/u.test(descriptor)) {
     return completed ? sourceText("status.agent.sourcesReviewing") : sourceText("status.agent.sourcesSearching");
   }
@@ -644,6 +694,21 @@ export function toolProgressText(item: ThreadItem, completed: boolean): string |
     return sourceText("status.agent.commandRunningUnnamed");
   }
   return completed ? TOOL_RESULT_PROGRESS : sourceText("status.agent.toolStepWorking");
+}
+
+const GENERIC_TRACE_TEXTS = new Set([
+  sourceText("status.agent.sourcesSearching"),
+  sourceText("status.agent.xSourcesSearching"),
+  sourceText("status.agent.toolStepWorking"),
+  sourceText("status.agent.browserOpening"),
+  sourceText("status.agent.browserActing"),
+  sourceText("status.agent.informationGathering"),
+  sourceText("status.agent.commandRunningUnnamed"),
+]);
+
+export function toolTraceText(item: ThreadItem): { text: string; generic: boolean } | null {
+  const text = toolProgressText(item, false);
+  return text ? { text, generic: GENERIC_TRACE_TEXTS.has(text) } : null;
 }
 
 const TOOL_USAGE_ACTIVITIES: Readonly<Record<ToolUsageKind, AgentStepActivity>> = {

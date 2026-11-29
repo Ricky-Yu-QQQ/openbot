@@ -509,6 +509,7 @@ export const messages = {
   "mobile.chat.thinking.tokensPerSecond": "{rate} tok/s",
   "mobile.chat.thinking.inputTokens": "입력",
   "mobile.chat.thinking.cachedInput": "캐시된 입력",
+  "mobile.chat.thinking.cacheHitRate": "캐시 적중률",
   "mobile.chat.thinking.outputTokens": "출력",
   "mobile.chat.thinking.shortInput": "입력 {count}",
   "mobile.chat.thinking.shortCached": "캐시 {count}",

@@ -515,6 +515,7 @@ export const messages = {
   "mobile.chat.thinking.tokensPerSecond": "{rate} tok/s",
   "mobile.chat.thinking.inputTokens": "קלט",
   "mobile.chat.thinking.cachedInput": "קלט ממטמון",
+  "mobile.chat.thinking.cacheHitRate": "שיעור פגיעת מטמון",
   "mobile.chat.thinking.outputTokens": "פלט",
   "mobile.chat.thinking.shortInput": "קלט {count}",
   "mobile.chat.thinking.shortCached": "מטמון {count}",

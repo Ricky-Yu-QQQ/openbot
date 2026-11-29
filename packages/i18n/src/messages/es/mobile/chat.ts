@@ -524,6 +524,7 @@ export const messages = {
   "mobile.chat.thinking.tokensPerSecond": "{rate} tok/s",
   "mobile.chat.thinking.inputTokens": "Entrada",
   "mobile.chat.thinking.cachedInput": "Entrada en caché",
+  "mobile.chat.thinking.cacheHitRate": "Acierto de caché",
   "mobile.chat.thinking.outputTokens": "Salida",
   "mobile.chat.thinking.shortInput": "Ent {count}",
   "mobile.chat.thinking.shortCached": "Caché {count}",

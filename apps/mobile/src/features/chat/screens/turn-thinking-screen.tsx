@@ -132,7 +132,14 @@ const TimelineStep = memo(
               : t("mobile.chat.thinking.shortInput", { count: format.compact(step.inputTokens) }),
             step.cachedInput === undefined
               ? null
-              : t("mobile.chat.thinking.shortCached", { count: format.compact(step.cachedInput) }),
+              : (() => {
+                  const rate =
+                    step.inputTokens !== undefined && step.inputTokens + step.cachedInput > 0
+                      ? step.cachedInput / (step.inputTokens + step.cachedInput)
+                      : null;
+                  const cached = t("mobile.chat.thinking.shortCached", { count: format.compact(step.cachedInput) });
+                  return rate !== null ? `${cached} (${format.percent(rate, { maximumFractionDigits: 1 })})` : cached;
+                })(),
             step.outputTokens === undefined
               ? null
               : t("mobile.chat.thinking.shortOutput", { count: format.compact(step.outputTokens) }),
@@ -483,6 +490,20 @@ export function TurnThinkingScreen() {
                     style={{ fontVariant: ["tabular-nums"] }}
                   >
                     {text.format.compact(traceMetrics.cachedInput)}
+                  </Typography.Paragraph>
+                </View>
+              ) : null}
+              {traceMetrics.cacheHitRate !== null ? (
+                <View className="rounded-xl border border-separator bg-control/60 px-3 py-1.5">
+                  <Typography.Paragraph type="body-xs" className="text-muted">
+                    {t("mobile.chat.thinking.cacheHitRate")}
+                  </Typography.Paragraph>
+                  <Typography.Paragraph
+                    type="body-sm"
+                    className="font-medium text-foreground"
+                    style={{ fontVariant: ["tabular-nums"] }}
+                  >
+                    {text.format.percent(traceMetrics.cacheHitRate, { maximumFractionDigits: 1 })}
                   </Typography.Paragraph>
                 </View>
               ) : null}

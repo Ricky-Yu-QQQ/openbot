@@ -508,6 +508,7 @@ export const messages = defineMessages("mobile.chat", {
   "mobile.chat.thinking.tokensPerSecond": "{rate} tok/s",
   "mobile.chat.thinking.inputTokens": "Input",
   "mobile.chat.thinking.cachedInput": "Cached input",
+  "mobile.chat.thinking.cacheHitRate": "Cache hit",
   "mobile.chat.thinking.outputTokens": "Output",
   "mobile.chat.thinking.shortInput": "In {count}",
   "mobile.chat.thinking.shortCached": "Cache {count}",

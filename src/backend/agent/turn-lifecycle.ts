@@ -14,7 +14,6 @@ import {
   type ConversationPlan,
   type ConversationSnapshot,
   type ConversationSubagent,
-  type ConversationTraceStep,
   type ConversationTurnTrace,
   clampConversationSubagents,
   conversationPlanText,
@@ -32,7 +31,7 @@ import { sourceText } from "@openbot/i18n/source";
 import { createOpenBotLogger, redactText } from "@openbot/logging";
 import { type CauseCode, classifyFailure, isCauseCode } from "@openbot/telemetry";
 import { userErrorMessage } from "@openbot/user-errors";
-import { Cause, Deferred, Effect, Exit, Schedule, Schema, Scope } from "effect";
+import { Cause, Deferred, Effect, Exit, Schema, Scope } from "effect";
 import type { AgentClient } from "../agent-client";
 import type { AgentStore } from "../agent-store";
 import type { BrowserOperationError } from "../browser-effects";
@@ -69,15 +68,6 @@ import type { ConversationRuntime } from "./conversation-runtime";
 import { HANDOFF_START } from "./delivery-content";
 import type { DeltaBuffer } from "./delta-buffer";
 import type { FailureContext, FailureSignal } from "./failure-signal";
-import {
-  FINISH_CHECK_ABORT_POLL,
-  FINISH_CHECK_CONTEXT_MESSAGES,
-  FINISH_CHECK_DEADLINE_MS,
-  type FinishCheckInput,
-  type FinishCheckResult,
-  finishCheckGap,
-  shouldRunFinishCheck,
-} from "./finish-check";
 import { readCapturedSteps } from "./handoff-tool-steps";
 import type { ImageGenRuntime } from "./image-gen-runtime";
 import { markIncompleteMediaGeneration } from "./image-generation";
@@ -85,7 +75,7 @@ import { type InstructionsChanges, instructionsChangeMessage } from "./instructi
 import type { MailboxSync } from "./mailbox-sync";
 import { memoryChangesMessage } from "./memory-changes-message";
 import type { MemoryDreamTurn } from "./memory-dreams";
-import { type FinishCheckMode, type PlanContinuation, promisesWork, waitsForUser } from "./plan-continuation";
+import { type PlanContinuation, waitsForUser } from "./plan-continuation";
 import { PLAN_UPDATED_METHOD, planFromNotification } from "./plan-updates";
 import {
   GEMINI_INVALID_CREDENTIALS,
@@ -126,16 +116,15 @@ import {
   refusedSessionFailure,
   type ToolUsageSignal,
   toolActivity,
-  toolCallName,
   toolFailed,
   toolFailureText,
   toolProgressText,
-  toolResultText,
   toolTraceDetail,
+  toolTraceText,
   toolUsage,
   toThreadItem,
 } from "./thread-items";
-import { type ToolOutcome, TurnTraces, traceMessage } from "./turn-traces";
+import { TurnTraces, traceMessage } from "./turn-traces";
 import { codexStepUsage, collectProviderUsage } from "./usage-collection";
 import { USAGE_LIMIT_METHOD, type UsageLimitGate } from "./usage-limit-gate";
 
@@ -267,7 +256,6 @@ export interface TurnHooks {
   dropRefusedSession(agentId: string, externalThreadId: string): Effect.Effect<void, TurnOperationFailed>;
   listAgents(): AgentSummary[];
   redactMcp(text: string): string;
-  checkFinish?(agentId: string, input: FinishCheckInput): Effect.Effect<FinishCheckResult | null>;
   emitToolUsage(usage: ToolUsageSignal): void;
   turnModel(agentId: string, turnId: string): string | null;
   mayFailOver(agentId: string): boolean;
@@ -565,10 +553,7 @@ export class TurnLifecycle {
 
   continuesAfterProviderExit(agentId: string, turnId: string, deliveryIds: readonly string[]): boolean {
     const contexts = deliveryIds.flatMap((id) => this.#mailbox.getDelivery(id) ?? []);
-    return (
-      contexts.length === deliveryIds.length &&
-      this.#planContinues(agentId, null, turnId, contexts, undefined) === "allowed"
-    );
+    return contexts.length === deliveryIds.length && this.#planContinues(agentId, null, turnId, contexts, undefined);
   }
 
   markFailedTurn(agentId: string, turnId: string): void {
@@ -768,8 +753,8 @@ export class TurnLifecycle {
     turnId: string,
     deliveries: readonly DeliveryContext[],
     answer: string | undefined,
-  ): FinishCheckMode {
-    if (deliveries.length === 0 || this.#planContinuation.limit <= 0) return "no";
+  ): boolean {
+    if (deliveries.length === 0 || this.#planContinuation.limit <= 0) return false;
     if (
       !deliveries.every(
         ({ delivery, channelId }) =>
@@ -779,9 +764,9 @@ export class TurnLifecycle {
               (delivery.sender.agentId === agentId || this.#mailbox.answersRequestOf(agentId, delivery.messageId)))),
       )
     )
-      return "no";
-    if (!this.#mayContinue(agentId, taskId, turnId, deliveries)) return "no";
-    return waitsForUser(answer) ? "only" : "allowed";
+      return false;
+    if (!this.#mayContinue(agentId, taskId, turnId, deliveries)) return false;
+    return !waitsForUser(answer);
   }
 
   #mayContinue(
@@ -798,78 +783,6 @@ export class TurnLifecycle {
       ) &&
       !this.#attention.hasAttentionFor(agentId) &&
       this.#mailbox.laneQueuedIds(agentId, taskId).length === 0
-    );
-  }
-
-  #checkFinish(
-    agentId: string,
-    taskId: string | null,
-    turnId: string,
-    snapshot: ConversationSnapshot,
-    deliveries: readonly DeliveryContext[],
-    steps: readonly ConversationTraceStep[],
-    outcomes: ReadonlyMap<string, ToolOutcome>,
-    plan: ConversationPlan | null,
-    answer: string,
-    continuations: number,
-    awaitsTeammate: boolean,
-  ): Effect.Effect<string | null> {
-    const check = this.#hooks.checkFinish;
-    if (!check) return Effect.succeed(null);
-    const redact = (text: string) => redactText(this.#hooks.redactMcp(text));
-    const request = deliveries.map(({ delivery }) => redact(delivery.text)).filter((text) => text.trim().length > 0);
-    if (request.length === 0) return Effect.succeed(null);
-    const deliveryIds = new Set(deliveries.map(({ delivery }) => delivery.id));
-    const requestIndex = snapshot.messages.findIndex(
-      (message) => message.delivery !== undefined && deliveryIds.has(message.delivery.id),
-    );
-    const context = (requestIndex < 0 ? [] : snapshot.messages.slice(0, requestIndex))
-      .filter(
-        (message) =>
-          message.text.trim().length > 0 &&
-          (message.author === "user" || (message.author === "assistant" && message.itemType !== "commentary")),
-      )
-      .slice(-FINISH_CHECK_CONTEXT_MESSAGES)
-      .map((message) => ({ author: message.author, text: redact(message.text) }));
-    const input: FinishCheckInput = {
-      request,
-      context,
-      steps: steps.map((step) => {
-        const outcome = outcomes.get(step.id);
-        return {
-          ...step,
-          ...(step.text === undefined ? {} : { text: redact(step.text) }),
-          ...(step.command === undefined ? {} : { command: redact(step.command) }),
-          ...(step.error === undefined ? {} : { error: redact(step.error) }),
-          ...(outcome?.tool ? { tool: outcome.tool } : {}),
-          ...(outcome?.result ? { result: redact(outcome.result) } : {}),
-        };
-      }),
-      plan: plan && { ...plan, steps: plan.steps.map((step) => ({ ...step, text: redact(step.text) })) },
-      answer: redact(answer),
-      continuations,
-      ...(awaitsTeammate ? { awaitsTeammate } : {}),
-    };
-    const mayContinue = () =>
-      this.#planContinuation.waitsForCheck(agentId, taskId) && this.#mayContinue(agentId, taskId, turnId, deliveries);
-    const aborted = Effect.sync(() => !mayContinue()).pipe(
-      Effect.repeat({ until: (stop) => stop, schedule: Schedule.spaced(FINISH_CHECK_ABORT_POLL) }),
-      Effect.as(null),
-    );
-    return Effect.raceFirst(
-      Effect.suspend(() => check(agentId, input)).pipe(
-        Effect.timeoutOption(FINISH_CHECK_DEADLINE_MS),
-        Effect.map((result) => (result._tag === "None" ? null : result.value)),
-      ),
-      aborted,
-    ).pipe(
-      Effect.map((result) => (result === null || !mayContinue() ? null : finishCheckGap(result))),
-      Effect.catchCause((cause) =>
-        Effect.sync(() => {
-          logger.warn("The finish check of a turn failed.", { error: Cause.squash(cause) });
-          return null;
-        }),
-      ),
     );
   }
 
@@ -2270,7 +2183,6 @@ export class TurnLifecycle {
       const running = this.#runningTurns.get(turnId);
       this.#runningTurns.delete(turnId);
       this.#markEnded(turnId);
-      const toolOutcomes = this.#traces.toolOutcomes(turnId);
       const trace = this.#traces.take(turnId, new Date().toISOString());
       const noUpdateSteps = this.#noUpdateSteps.get(turnId);
       this.#noUpdateSteps.delete(turnId);
@@ -2387,7 +2299,7 @@ export class TurnLifecycle {
         !channelTurn &&
         !routineSession &&
         (!taskTurn || laneTaskId !== null) &&
-        this.#planContinues(agentId, laneTaskId, turnId, deliveries, undefined) === "allowed"
+        this.#planContinues(agentId, laneTaskId, turnId, deliveries, undefined)
           ? this.#planContinuation[compactionFailure.exited ? "afterProviderExit" : "afterFailedCompaction"]({
               agentId,
               taskId: laneTaskId,
@@ -2625,7 +2537,7 @@ export class TurnLifecycle {
       const routineDelivery = deliveries[0]?.delivery.id;
       if (routineSession && routineDelivery && outcome === "completed" && !quiet && !markerAnswer && latestAssistant)
         yield* this.#hooks.routineAnswered(agentId, routineDelivery, latestAssistant.text);
-      const planMode: FinishCheckMode =
+      const canContinue =
         outcome === "completed" &&
         reportedFailure === undefined &&
         running !== undefined &&
@@ -2642,80 +2554,43 @@ export class TurnLifecycle {
               ...(planContinuation?.turnIds ?? []),
             ]),
           ]),
-        )
-          ? this.#planContinues(agentId, laneTaskId, turnId, deliveries, latestAssistant?.text)
-          : "no";
-      const continueMode: FinishCheckMode =
-        planMode !== "no" &&
-        (taskStarted ||
-          (running?.startedBackgroundWork === true &&
-            (yield* (running.client.wakesAfterBackgroundWork?.(threadId) ?? Effect.succeed(false)).pipe(
-              Effect.orElseSucceed(() => false),
-            ))))
-          ? "no"
-          : planMode;
+        ) &&
+        this.#planContinues(agentId, laneTaskId, turnId, deliveries, latestAssistant?.text) &&
+        !taskStarted &&
+        !(
+          running.startedBackgroundWork === true &&
+          (yield* (running.client.wakesAfterBackgroundWork?.(threadId) ?? Effect.succeed(false)).pipe(
+            Effect.orElseSucceed(() => false),
+          ))
+        );
       const awaitsEarlierRequest =
-        continueMode !== "no" &&
+        canContinue &&
         (this.#mailbox.awaitsTeammate(agentId, laneTaskId, null) ||
           this.#teammateWorksInBackground(agentId, laneTaskId));
       const turnPlan = snapshot.messages.find((message) => message.id === `${turnId}:plan`)?.plan ?? null;
-      const toolSteps = trace?.steps.filter((step) => step.kind === "tool") ?? [];
-      const continuingTurn = deliveries.some(({ planContinuation }) => planContinuation !== undefined);
-      const finishCheck: FinishCheckMode =
-        latestAssistant === undefined ||
-        this.#hooks.checkFinish === undefined ||
-        !shouldRunFinishCheck({
-          toolSteps,
-          plan: turnPlan,
-          promisesWork: promisesWork(latestAssistant.text),
-          awaitsEarlierRequest,
-          continuing: continuingTurn,
-        })
-          ? "no"
-          : continueMode;
-      const proposed =
-        continueMode === "no" || (continueMode === "only" && finishCheck === "no")
-          ? null
-          : this.#planContinuation.consider({
-              agentId,
-              taskId: laneTaskId,
-              deliveryIds: deliveries.map(({ delivery }) => delivery.id),
-              plan: turnPlan,
-              earlierPlan:
-                snapshot.messages.findLast(
-                  (message) => message.itemType === CONVERSATION_PLAN_ITEM_TYPE && message.turnId !== turnId,
-                )?.plan ?? null,
-              answer: latestAssistant?.text,
-              finishCheck,
-              nextStep: !awaitsEarlierRequest,
-            });
-      const gap =
-        proposed?.kind === "check" && latestAssistant
-          ? yield* this.#checkFinish(
-              agentId,
-              laneTaskId,
-              turnId,
-              snapshot,
-              deliveries,
-              toolSteps,
-              toolOutcomes,
-              turnPlan,
-              latestAssistant.text,
-              proposed.continuations,
-              awaitsEarlierRequest,
-            )
-          : null;
-      const considered =
-        proposed?.kind !== "check"
-          ? proposed
-          : gap === null
-            ? null
-            : this.#planContinuation.afterFinishCheck(agentId, laneTaskId, gap);
-      const continuation =
-        compactionContinuation ??
-        (considered && considered.kind !== "stopped" && considered.kind !== "limitReached" ? considered : null);
+      const missingReply =
+        canContinue &&
+        !quiet &&
+        !awaitsEarlierRequest &&
+        running.workedBesidesReaction &&
+        writesNoAnswer(snapshot, turnId);
+      const considered = canContinue
+        ? this.#planContinuation.consider({
+            agentId,
+            taskId: laneTaskId,
+            deliveryIds: deliveries.map(({ delivery }) => delivery.id),
+            plan: turnPlan,
+            earlierPlan:
+              snapshot.messages.findLast(
+                (message) => message.itemType === CONVERSATION_PLAN_ITEM_TYPE && message.turnId !== turnId,
+              )?.plan ?? null,
+            answer: latestAssistant?.text,
+            nextStep: !awaitsEarlierRequest,
+            missingReply,
+          })
+        : null;
+      const continuation = compactionContinuation ?? (considered && considered.kind !== "stopped" ? considered : null);
       const planStopped = considered?.kind === "stopped" && latestAssistant === undefined;
-      const limitReached = considered?.kind === "limitReached";
       if (!continuation)
         this.#planContinuation.cancel(
           agentId,
@@ -2825,28 +2700,27 @@ export class TurnLifecycle {
       if (memoryLine) snapshot.messages.push(memoryLine);
       if (instructionsChange) snapshot.messages.push(instructionsChangeMessage(turnId, instructionsChange));
       if (continuation) {
-        if (continuation.kind !== "finishCheck")
-          snapshot.messages.push({
-            id: `${turnId}:plan-continuation`,
-            author: "system",
-            source: "system",
-            status: "completed",
-            createdAt: new Date().toISOString(),
-            itemType: PLAN_CONTINUATION_ITEM_TYPE,
-            text:
-              continuation.kind === "compaction"
-                ? sourceText("status.agent.compactionContinues")
-                : continuation.kind === "providerExit"
-                  ? sourceText("status.agent.providerExitContinues")
-                  : sourceText(
-                      continuation.kind === "plan" ? "status.agent.planContinues" : "status.agent.nextStepContinues",
-                      {
-                        current: continuation.current,
-                        limit: continuation.limit,
-                      },
-                    ),
-          });
-      } else if (planStopped || limitReached) {
+        snapshot.messages.push({
+          id: `${turnId}:plan-continuation`,
+          author: "system",
+          source: "system",
+          status: "completed",
+          createdAt: new Date().toISOString(),
+          itemType: PLAN_CONTINUATION_ITEM_TYPE,
+          text:
+            continuation.kind === "compaction"
+              ? sourceText("status.agent.compactionContinues")
+              : continuation.kind === "providerExit"
+                ? sourceText("status.agent.providerExitContinues")
+                : sourceText(
+                    continuation.kind === "plan" ? "status.agent.planContinues" : "status.agent.nextStepContinues",
+                    {
+                      current: continuation.current,
+                      limit: continuation.limit,
+                    },
+                  ),
+        });
+      } else if (planStopped) {
         snapshot.messages.push({
           id: `${turnId}:plan-stopped`,
           author: "system",
@@ -2854,7 +2728,7 @@ export class TurnLifecycle {
           status: "completed",
           createdAt: new Date().toISOString(),
           itemType: PLAN_CONTINUATION_ITEM_TYPE,
-          text: sourceText(planStopped ? "status.agent.planStopped" : "status.agent.continuationLimitReached"),
+          text: sourceText("status.agent.planStopped"),
         });
       }
       const provider = running?.client.provider;
@@ -2905,7 +2779,6 @@ export class TurnLifecycle {
         ...(quiet ? { quiet: true as const } : {}),
         ...(continuation ? { continues: true as const } : {}),
       });
-      if (proposed?.kind === "check") this.#hooks.emitRuntimeSnapshot();
       if (!channelTurn && !routineSession) {
         const counts =
           outcome === "completed" &&
@@ -3754,18 +3627,14 @@ export class TurnLifecycle {
       if (isNoUpdateToolCall(item))
         this.#noUpdateSteps.set(turnId, (this.#noUpdateSteps.get(turnId) ?? new Set()).add(item.id));
       const failed = completed && toolFailed(item);
+      const traced = toolTraceText(item);
       this.#traces.observe(turnId, item.id, "tool", {
         completed,
         failed,
-        text: toolProgress,
+        text: traced?.text ?? toolProgress,
+        genericText: traced?.generic ?? false,
         error: failure,
         ...toolTraceDetail(item),
-        ...(this.#hooks.checkFinish === undefined
-          ? {}
-          : {
-              tool: toolCallName(item),
-              result: completed ? toolResultText(item, (text) => redactText(this.#hooks.redactMcp(text))) : null,
-            }),
       });
     } else if (item.type === "agentMessage") {
       if (isString(item.text) && item.text.trim() !== "") this.#traces.ensureFirstToken(turnId);

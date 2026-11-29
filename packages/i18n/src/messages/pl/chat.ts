@@ -123,6 +123,7 @@ export const messages = {
   "chat.trace.tokens": "Tokeny",
   "chat.trace.inputTokens": "Wejście",
   "chat.trace.cachedInput": "Wejście z pamięci podręcznej",
+  "chat.trace.cacheHitRate": "Trafienia cache",
   "chat.trace.outputTokens": "Wyjście",
   "chat.trace.shortInput": "Wej {count}",
   "chat.trace.shortCached": "Cache {count}",

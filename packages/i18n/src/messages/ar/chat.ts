@@ -150,6 +150,7 @@ export const messages = {
   "chat.trace.tokens": "الرموز المميزة",
   "chat.trace.inputTokens": "الإدخال",
   "chat.trace.cachedInput": "مدخلات مخزّنة مؤقتًا",
+  "chat.trace.cacheHitRate": "نسبة إصابة التخزين المؤقت",
   "chat.trace.outputTokens": "الإخراج",
   "chat.trace.shortInput": "د {count}",
   "chat.trace.shortCached": "م {count}",

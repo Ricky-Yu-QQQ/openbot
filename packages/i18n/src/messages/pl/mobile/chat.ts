@@ -606,6 +606,7 @@ export const messages = {
   "mobile.chat.thinking.tokensPerSecond": "{rate} tok/s",
   "mobile.chat.thinking.inputTokens": "Wejście",
   "mobile.chat.thinking.cachedInput": "Wejście z pamięci podręcznej",
+  "mobile.chat.thinking.cacheHitRate": "Trafienia cache",
   "mobile.chat.thinking.outputTokens": "Wyjście",
   "mobile.chat.thinking.shortInput": "Wej {count}",
   "mobile.chat.thinking.shortCached": "Cache {count}",

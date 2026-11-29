@@ -603,6 +603,7 @@ export const messages = {
   "mobile.chat.thinking.tokensPerSecond": "{rate} tok/s",
   "mobile.chat.thinking.inputTokens": "Вход",
   "mobile.chat.thinking.cachedInput": "Входные из кэша",
+  "mobile.chat.thinking.cacheHitRate": "Попадания в кэш",
   "mobile.chat.thinking.outputTokens": "Выход",
   "mobile.chat.thinking.shortInput": "Вход {count}",
   "mobile.chat.thinking.shortCached": "Кэш {count}",

@@ -3,7 +3,16 @@ import { basename } from "node:path";
 import { isString } from "@openbot/contracts/runtime-values";
 import { sourceText } from "@openbot/i18n/source";
 import { redactText } from "@openbot/logging";
-import { bridgedToolName, getArray, getRecord, getString, isRecord, type ThreadItem } from "../protocol";
+import {
+  bridgedToolArguments,
+  bridgedToolName,
+  getArray,
+  getRecord,
+  getString,
+  isRecord,
+  parseRecordValue,
+  type ThreadItem,
+} from "../protocol";
 
 const QUOTE_LIMIT = 48;
 const SHELL_WRAPPER = /^(?:\S*\/)?(?:ba|z|da)?sh\s+-l?c\s+['"]?/u;
@@ -14,30 +23,125 @@ const LIST_PROGRAMS = new Set(["ls", "find", "fd", "tree", "mdfind", "locate"]);
 const SEARCH_PROGRAMS = new Set(["rg", "grep", "ag", "ack", "git-grep"]);
 const PROCESS_PROGRAMS = new Set(["ps", "top", "htop", "lsof", "pgrep", "vm_stat", "iostat", "uptime", "pmset"]);
 
+export function isGrokXSearch(item: ThreadItem): boolean {
+  const args = parseRecordValue(item.arguments);
+  return getString(args, "variant") === "XSearch" || /^x[\s_]search\b/iu.test(getString(item, "name") ?? "");
+}
+
+export function isGrokWebSearch(item: ThreadItem): boolean {
+  const args = parseRecordValue(item.arguments);
+  return getString(args, "variant") === "WebSearch" || /^web[\s_]search\b/iu.test(getString(item, "name") ?? "");
+}
+
 export function stepLabel(item: ThreadItem): string | null {
   const actions = codexActionLabel(item);
   if (actions) return actions;
-  const type = item.type.toLowerCase();
+  const webAction = webActionLabel(item);
+  if (webAction) return webAction;
   const name = (getString(item, "name") ?? "").toLowerCase();
+  const args = parseRecordValue(item.arguments);
   const query = getString(item, "query") ?? getString(item, "pattern");
-  if (query && (type === "websearch" || name === "websearch"))
-    return sourceText("status.agent.webSearching", { query: quote(query) });
-  const searched = webSearchQuery(item);
-  if (searched) return sourceText("status.agent.webSearching", { query: quote(searched) });
-  const url = getString(item, "url");
-  const host = url ? urlHost(url) : null;
-  if (host) return sourceText("status.agent.urlFetching", { host });
-  const path = getString(item, "path");
-  if (path && name === "read") return sourceText("status.agent.fileReading", { name: fileName(path) });
+  const path = getString(item, "path") ?? getString(args, "target_file") ?? getString(args, "path");
+  if (path && (name === "read" || name === "read_file" || getString(args, "variant") === "ReadFile"))
+    return sourceText("status.agent.fileReading", { name: fileName(path) });
   if (query && (name === "grep" || name === "glob"))
     return sourceText("status.agent.textSearching", { query: quote(query) });
   const command = shellCommand(item);
   return command ? commandLabel(command) : null;
 }
 
+function stripWrappingQuotes(value: string | null): string | null {
+  if (!value) return null;
+  const stripped = value
+    .trim()
+    .replace(/^['"]|['"]$/gu, "")
+    .trim();
+  return stripped || null;
+}
+
+function webActionLabel(item: ThreadItem): string | null {
+  const type = item.type.toLowerCase();
+  const rawName = getString(item, "name") ?? "";
+  const name = rawName.toLowerCase();
+  const args = parseRecordValue(item.arguments);
+
+  if (isGrokXSearch(item)) {
+    const result = getRecord(item, "result");
+    const resultInput = parseRecordValue(result?.input);
+    const titleQuery = /^x search:\s*(.+)$/iu.exec(rawName)?.[1]?.trim() || null;
+    const query =
+      getString(args, "query") ??
+      getString(resultInput, "query") ??
+      getString(resultInput, "username") ??
+      getString(resultInput, "handle") ??
+      getString(result, "query") ??
+      titleQuery;
+    return query?.trim() ? sourceText("status.agent.xSearching", { query: quote(query) }) : null;
+  }
+
+  if (type === "websearch" || name === "websearch" || isGrokWebSearch(item)) {
+    const action = getRecord(item, "action") ?? getRecord(getRecord(item, "result"), "action");
+    const actionType = (getString(action, "type") ?? "").toLowerCase();
+    if (actionType === "openpage" || actionType === "open_page") {
+      const pageUrl = getString(action, "url") ?? getString(item, "url") ?? getString(item, "query");
+      const host = pageUrl ? urlHost(pageUrl) : null;
+      if (host) return sourceText("status.agent.urlFetching", { host });
+    }
+    if (actionType === "findinpage" || actionType === "find_in_page") {
+      const pattern = getString(action, "pattern") ?? stripWrappingQuotes(getString(item, "query"));
+      if (pattern) return sourceText("status.agent.textSearching", { query: quote(pattern) });
+    }
+    const titleQuery = /^web search:\s*(.+)$/iu.exec(rawName)?.[1]?.trim() || null;
+    const actionQueries = getArray(action, "queries").find(
+      (entry): entry is string => isString(entry) && entry.trim() !== "",
+    );
+    const query =
+      (getString(action, "query")?.trim() || null) ??
+      actionQueries ??
+      (getString(item, "query")?.trim() || null) ??
+      (getString(args, "query")?.trim() || null) ??
+      titleQuery;
+    if (query) {
+      const queryHost = urlHost(query);
+      return queryHost
+        ? sourceText("status.agent.urlFetching", { host: queryHost })
+        : sourceText("status.agent.webSearching", { query: quote(query) });
+    }
+    const resultRecord = getArray(item, "results").find(isRecord);
+    if (resultRecord) {
+      const resultUrl = getString(resultRecord, "url");
+      const domain = getString(resultRecord, "domain");
+      const host = (resultUrl ? urlHost(resultUrl) : null) ?? (domain ? urlHost(`https://${domain}`) : null);
+      if (host) return sourceText("status.agent.urlFetching", { host });
+    }
+    return null;
+  }
+
+  const searched = webSearchQuery(item);
+  if (searched) return sourceText("status.agent.webSearching", { query: quote(searched) });
+
+  const isFetchTool =
+    name === "web_fetch" ||
+    name === "webfetch" ||
+    getString(item, "toolKind") === "fetch" ||
+    getString(args, "variant") === "WebFetch" ||
+    rawName.startsWith("Fetch: ");
+  const url =
+    getString(item, "url") ??
+    (isFetchTool
+      ? (getString(args, "url") ?? (rawName.startsWith("Fetch: ") ? rawName.slice("Fetch: ".length).trim() : null))
+      : null);
+  const host = url ? urlHost(url) : null;
+  return host ? sourceText("status.agent.urlFetching", { host }) : null;
+}
+
 function webSearchQuery(item: ThreadItem): string | null {
-  if (bridgedToolName(item) !== "openbot.web_search") return null;
-  return getString(getRecord(getRecord(item, "arguments"), "arguments"), "query");
+  const isOpenBotSearch =
+    bridgedToolName(item) === "openbot.web_search" ||
+    getString(item, "tool") === "web_search" ||
+    /^(?:mcp__)?openbot__web_search$/iu.test(getString(item, "name") ?? "");
+  if (!isOpenBotSearch) return null;
+  return getString(bridgedToolArguments(item), "query");
 }
 
 function codexActionLabel(item: ThreadItem): string | null {
@@ -120,7 +224,7 @@ function programLabel(program: string, args: string[]): string {
   return sourceText("status.agent.commandRunning", { program: quote(program) });
 }
 
-function urlHost(value: string): string | null {
+export function urlHost(value: string): string | null {
   try {
     const url = new URL(value.replace(/^['"]|['"]$/gu, ""));
     return url.protocol === "http:" || url.protocol === "https:" ? url.hostname : null;

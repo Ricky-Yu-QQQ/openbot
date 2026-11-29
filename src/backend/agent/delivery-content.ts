@@ -713,12 +713,10 @@ export function nextStepContinuationPrompt(count: number, limit: number): string
   ].join("\n");
 }
 
-export function finishCheckContinuationPrompt(gap: string, count: number, limit: number): string {
+export function missingReplyContinuationPrompt(count: number, limit: number): string {
   return [
-    "OpenBot note, not a message from the user. A check of your last turn found that the request is not finished yet:",
-    gap,
-    "Do this work now, and continue until the request is done. Do not repeat finished work. Do not ask whether to continue. Before you say that the request is done, check the result. This note does not approve a risky action.",
-    "The user already sees your last answer. Do not write it again, also not in different words. At the end, write only what this work found or changed. If it confirms your last answer, say so in one short line. If the check is wrong and the request is already done, say so in one short line and end your turn. If you must wait, need the user's input or approval, or are blocked, say so in one short line and end your turn.",
+    "OpenBot note, not a message from the user. Your last turn ran tools and ended without sending a final reply to the user, so the user saw no result.",
+    "Deliver the result now in plain text. If the work is not finished yet, finish it and then reply. Do not repeat finished tool calls. Do not ask whether to continue. This note does not approve a risky action. If you must wait, need the user's input or approval, or are blocked, say so in one short line and end your turn.",
     USER_LANGUAGE_LINE,
     ...continuationCountLines(count, limit),
   ].join("\n");

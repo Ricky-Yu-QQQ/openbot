@@ -12,11 +12,6 @@ import {
 } from "@openbot/contracts/ipc";
 import { redactText } from "@openbot/logging";
 
-export interface ToolOutcome {
-  tool: string | null;
-  result: string | null;
-}
-
 interface StepTokenCounts {
   inputTokens: number;
   cachedInput: number;
@@ -29,9 +24,9 @@ interface RunningTrace {
   firstTokenAtMs: number | null;
   lastTokenAt: Map<string, number>;
   steps: Map<string, ConversationTraceStep>;
-  outcomes: Map<string, ToolOutcome>;
   callSteps: Map<string, string>;
   pendingItemUsage: Map<string, StepTokenCounts>;
+  genericTextSteps: Set<string>;
 }
 
 export class TurnTraces {
@@ -45,9 +40,9 @@ export class TurnTraces {
       firstTokenAtMs: null,
       lastTokenAt: new Map(),
       steps: new Map(),
-      outcomes: new Map(),
       callSteps: new Map(),
       pendingItemUsage: new Map(),
+      genericTextSteps: new Set(),
     });
   }
 
@@ -121,11 +116,10 @@ export class TurnTraces {
       completed: boolean;
       failed?: boolean;
       text?: string | null;
+      genericText?: boolean;
       command?: string | null;
       recipientAgentIds?: string[] | null;
       error?: string | null;
-      tool?: string | null;
-      result?: string | null;
     },
   ): void {
     const trace = this.#turns.get(turnId);
@@ -146,8 +140,12 @@ export class TurnTraces {
       trace.steps.set(itemId, step);
     }
     if (step.kind !== "tool") step.kind = kind;
-    if (kind === "tool" && step.text === undefined && event.text)
+    const canSetText = step.text === undefined || (trace.genericTextSteps.has(itemId) && event.genericText !== true);
+    if (kind === "tool" && event.text && canSetText) {
       step.text = event.text.slice(0, CONVERSATION_TRACE_TEXT_LIMIT);
+      if (event.genericText === true) trace.genericTextSteps.add(itemId);
+      else trace.genericTextSteps.delete(itemId);
+    }
     const command = event.command?.trim();
     if (kind === "tool" && step.command === undefined && command)
       step.command = redactText(command).slice(0, CONVERSATION_TRACE_TEXT_LIMIT);
@@ -156,17 +154,6 @@ export class TurnTraces {
     if (kind === "tool" && step.error === undefined && event.error) step.error = event.error;
     if (event.completed && step.endedAt === null) step.endedAt = now;
     if (event.completed && event.failed) step.failed = true;
-    if (step.kind === "tool" && (event.tool || event.result)) {
-      const outcome = trace.outcomes.get(itemId);
-      trace.outcomes.set(itemId, {
-        tool: outcome?.tool ?? event.tool ?? null,
-        result: event.result ?? outcome?.result ?? null,
-      });
-    }
-  }
-
-  toolOutcomes(turnId: string): ReadonlyMap<string, ToolOutcome> {
-    return this.#turns.get(turnId)?.outcomes ?? new Map();
   }
 
   take(turnId: string, endedAt: string): ConversationTurnTrace | null {

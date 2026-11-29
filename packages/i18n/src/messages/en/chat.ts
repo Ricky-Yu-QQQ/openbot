@@ -72,6 +72,7 @@ export const messages = defineMessages("chat", {
   "chat.trace.tokens": "Tokens",
   "chat.trace.inputTokens": "Input",
   "chat.trace.cachedInput": "Cached input",
+  "chat.trace.cacheHitRate": "Cache hit",
   "chat.trace.outputTokens": "Output",
   "chat.trace.shortInput": "In {count}",
   "chat.trace.shortCached": "Cache {count}",

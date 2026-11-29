@@ -212,6 +212,7 @@ import {
   createClaudeUserSetupPreferenceStore,
 } from "./claude-user-setup-preference-store";
 import { ClientBrowserHub } from "./client-browser-hub";
+import { ensureIsolatedCodexHome } from "./codex-home";
 import { createComputerIdle } from "./computer-idle";
 import { ComputerUseDisplayAwake } from "./computer-use-display-awake";
 import { ComputerUseHighlightController } from "./computer-use-highlight-window";
@@ -1050,6 +1051,7 @@ export async function createApplicationServices({
   quitting,
 }: ApplicationServiceContext): Promise<ApplicationServices> {
   performance.mark("openbot:services.start");
+  ensureIsolatedCodexHome(app.getPath("userData"), process.env);
   teardown.push(
     TEARDOWN_ORDER.providerLog,
     "the provider log",
@@ -2083,7 +2085,6 @@ export async function createApplicationServices({
     store,
     mailbox,
     browser,
-    finishCheck: true,
     cacheExpiryCompaction: () => cacheExpiryCompaction.get().enabled,
     mediaApprovalCredits: () => mediaApprovalCredits.get(),
     creditAsks,
